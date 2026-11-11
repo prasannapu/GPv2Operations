@@ -1,0 +1,24 @@
+@api = http://localhost:5080
+@username = admin
+@password = replace-with-your-local-password
+@csrfToken = paste-request-token-here
+
+### Get a CSRF token before login
+GET {{api}}/api/auth/csrf
+
+### Login (copy requestToken from the response into @csrfToken above)
+POST {{api}}/api/auth/login
+Content-Type: application/json
+X-CSRF-TOKEN: {{csrfToken}}
+
+{
+  "username": "{{username}}",
+  "password": "{{password}}"
+}
+
+### Get current user (requires the login cookie)
+GET {{api}}/api/auth/me
+
+### Sign out (requires the login cookie and CSRF token)
+POST {{api}}/api/auth/logout
+X-CSRF-TOKEN: {{csrfToken}}

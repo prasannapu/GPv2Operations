@@ -1,0 +1,26 @@
+# build outputs
+bin/
+obj/
+dist/
+web/dist/
+
+# dependencies
+node_modules/
+
+# database
+*.db
+*.db-shm
+*.db-wal
+
+# logs
+*.log
+
+# env
+.env
+.env.local
+
+# IDE
+.vs/
+.vscode/
+.idea/
+*.user
