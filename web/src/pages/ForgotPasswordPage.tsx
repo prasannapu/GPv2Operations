@@ -11,7 +11,6 @@ import Typography from '@mui/material/Typography'
 import Stack from '../components/Flex'
 import { supabase } from '../auth/supabaseClient'
 
-const passwordResetRedirectTo = 'http://localhost:5199/auth/callback'
 const genericSuccessMessage = 'If this email is registered, you will receive a password reset link.'
 
 export default function ForgotPasswordPage() {
@@ -25,7 +24,7 @@ export default function ForgotPasswordPage() {
 
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-        redirectTo: passwordResetRedirectTo,
+        redirectTo: `${window.location.origin}/auth/callback`,
       })
       setStatus(error ? 'error' : 'sent')
     } catch {

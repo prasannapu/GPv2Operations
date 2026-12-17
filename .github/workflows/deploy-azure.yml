@@ -1,0 +1,119 @@
+name: Build and deploy GPv2 Resolution Navigator
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_production_deployment:
+        description: Confirm deployment to the production App Service
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gpv2-resolution-navigator-production
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    if: github.ref == 'refs/heads/main' && inputs.confirm_production_deployment
+    runs-on: ubuntu-latest
+    env:
+      VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+
+    steps:
+      - name: Check required GitHub secrets
+        shell: bash
+        env:
+          AZURE_WEBAPP_PUBLISH_PROFILE: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+        run: |
+          missing=()
+          for name in \
+            AZURE_WEBAPP_PUBLISH_PROFILE \
+            VITE_SUPABASE_URL \
+            VITE_SUPABASE_PUBLISHABLE_KEY; do
+            if [[ -z "${!name}" ]]; then
+              missing+=("$name")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            printf '::error::Missing required GitHub Actions secrets: %s\n' "${missing[*]}"
+            exit 1
+          fi
+
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Check repository does not track local exports or secrets
+        shell: bash
+        run: |
+          forbidden="$(git ls-files | grep -Ei \
+            '(^|/)data/|(^|/)\.env(\.local)?$|(^|/)[^/]*\.(db|sqlite|sqlite3)(-wal|-shm)?$|(^|/)(incident|service-ticket)[^/]*\.(csv|xlsx)$|(^|/)kb_articles\.(csv|json)$' || true)"
+          if [[ -n "$forbidden" ]]; then
+            printf '::error::Remove local/private exports or environment files from Git tracking before deployment:\n%s\n' "$forbidden"
+            exit 1
+          fi
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build React frontend
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Publish .NET API
+        run: dotnet publish src/IncidentIntelligence.Api/IncidentIntelligence.Api.csproj --configuration Release --output "$RUNNER_TEMP/gpv2-publish"
+
+      - name: Bundle frontend and validate deployment package
+        shell: bash
+        run: |
+          publish_dir="$RUNNER_TEMP/gpv2-publish"
+          test -f web/dist/index.html
+          mkdir -p "$publish_dir/wwwroot"
+          cp -a web/dist/. "$publish_dir/wwwroot/"
+
+          # Never publish local source exports, even if a future project item includes them.
+          rm -rf "$publish_dir/data"
+
+          forbidden="$(find "$publish_dir" -type f \( \
+            -iname '*.db' -o \
+            -iname '*.sqlite' -o \
+            -iname '*.sqlite3' -o \
+            -iname '*.db-wal' -o \
+            -iname '*.db-shm' -o \
+            -name '.env' -o \
+            -name '.env.local' -o \
+            -iname '*incident*.csv' -o \
+            -iname '*service-ticket*.csv' -o \
+            -iname 'kb_articles.csv' -o \
+            -iname 'kb_articles.json' \
+          \) -print)"
+          if [[ -n "$forbidden" ]]; then
+            printf '::error::The publish output contains excluded local data or secrets:\n%s\n' "$forbidden"
+            exit 1
+          fi
+
+          cd "$publish_dir"
+          zip -qr "$RUNNER_TEMP/gpv2-resolution-navigator.zip" .
+
+      - name: Deploy to Linux App Service
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: gpv2-resolution-navigator
+          publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+          package: ${{ runner.temp }}/gpv2-resolution-navigator.zip
+          startup-command: dotnet IncidentIntelligence.Api.dll
