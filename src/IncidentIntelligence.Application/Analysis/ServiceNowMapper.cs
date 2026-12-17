@@ -32,7 +32,8 @@ public static partial class ServiceNowMapper
     {
         var get = BuildGetter(row);
 
-        var opened = ParseDate(get("opened_at")) ?? DateTime.UtcNow;
+        var opened = ParseDate(get("opened_at"))
+                     ?? DateTime.SpecifyKind(DateTime.UtcNow, DateTimeKind.Unspecified);
         var closed = ParseDate(get("closed_at"));
 
         var workNotes = ParseNotes(get("work_notes"));
@@ -146,11 +147,11 @@ public static partial class ServiceNowMapper
     {
         if (string.IsNullOrWhiteSpace(value) || value.Trim() == "-") return null;
         var trimmed = value.Trim();
-        if (DateTime.TryParseExact(trimmed, DateFormats, CultureInfo.InvariantCulture,
+        if (DateTimeOffset.TryParseExact(trimmed, DateFormats, CultureInfo.InvariantCulture,
                 DateTimeStyles.None, out var exact))
-            return exact;
-        if (DateTime.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
-            return parsed;
+            return DateTime.SpecifyKind(exact.DateTime, DateTimeKind.Unspecified);
+        if (DateTimeOffset.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+            return DateTime.SpecifyKind(parsed.DateTime, DateTimeKind.Unspecified);
         return null;
     }
 

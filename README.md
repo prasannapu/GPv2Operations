@@ -14,7 +14,7 @@ primary operational signal.
 | Module | What it does |
 | --- | --- |
 | **Support Operations Dashboard** | Action-oriented control center with quick links, module issue/outcome/readiness summaries, top operational insights, and available investigation playbooks. |
-| **GPv2 Resolution Navigator** | A global investigation control room launched from the application header or Dashboard. It turns a symptom into issue classification, confidence, a next best action, an Issue → Validation → Verification → Resolution → Escalation flow, resolution patterns, and automation opportunities. |
+| **GPv2 Resolution Navigator** | A full-page investigation workspace at `/investigation/:playbookId`, launched from the application header, Dashboard, or a module. Guided and Expert modes share step decisions, KB-derived checks, escalation context, progress, and a copyable summary. |
 | **Investigation Playbooks** | Presents concise checks and pass/fail actions for support engineers, with resolution patterns and escalation ownership instead of chat-style responses. |
 | **Operations Intelligence** | Focuses on support activities, qualitative investigation/escalation frequency, common resolutions, and potential improvements without displaying incident totals. |
 | **Automation Discovery** | Presents a process-improvement portfolio with business impact, expected benefit, estimated support effort, and automation potential. Theme-derived entries remain in Idea status until a portfolio owner records review or approval; savings are not represented as validated. |
@@ -29,11 +29,11 @@ the primary navigation pages.
 ## Tech stack
 
 **Frontend** — React 19 · TypeScript · Material UI · Recharts · d3-force · React Router · Vite
-**Backend** — .NET 8 Web API · Clean Architecture · Entity Framework Core · SQLite
+**Backend** — .NET 10 Web API · Clean Architecture · Entity Framework Core · SQLite
 
 ```
 GPv2_IncidentIntelligence_Copilot
-├─ src/                                  # .NET 8 solution (Clean Architecture)
+├─ src/                                  # .NET 10 solution (Clean Architecture)
 │  ├─ IncidentIntelligence.Domain        # Entities, enums, operational catalogue
 │  ├─ IncidentIntelligence.Application    # DTOs, service interfaces, analytics / AI engines
 │  ├─ IncidentIntelligence.Infrastructure # EF Core SQLite, repository, data seeder
@@ -54,25 +54,29 @@ required — while producing realistic, consistent results.
 - .NET SDK 8.0+
 - Node.js 20+
 
-### Configure the internal login
+### Configure authentication
 
-The app uses a built-in local account and does not require Microsoft Entra ID,
-Azure App Registration, or another identity provider. It intentionally does not
-include public sign-up: the configured account is shared by internal users.
-The API refuses to start if credentials are missing or the password is shorter
-than 12 characters.
+The React login uses Supabase Auth email/password authentication. Public sign-up
+should remain disabled; provision users through Supabase invitations. After
+Supabase sign-in, the API validates the access token with Supabase Auth and
+issues its existing HttpOnly application cookie. The API also retains its
+legacy local-login endpoint and currently requires its configured local
+credentials at startup.
 
 Set development credentials in .NET user-secrets (kept outside this repository):
 
 ```powershell
 dotnet user-secrets set "Authentication:Username" "admin" --project src/IncidentIntelligence.Api
 dotnet user-secrets set "Authentication:Password" "replace-with-a-long-random-password" --project src/IncidentIntelligence.Api
+dotnet user-secrets set "Supabase:Url" "https://<project-ref>.supabase.co" --project src/IncidentIntelligence.Api
+dotnet user-secrets set "Supabase:PublishableKey" "<publishable-key>" --project src/IncidentIntelligence.Api
 ```
 
-Choose your own password and do not commit credentials to `appsettings*.json`.
-The API hashes the configured password with ASP.NET Core's password hasher and
-issues an HttpOnly, eight-hour authentication cookie. State-changing requests
-also require an antiforgery token.
+The Supabase URL must be the project base URL, without `/rest/v1`. The
+publishable key is public; do not use a service-role key, database password, or
+PostgreSQL connection string in the browser or for this authentication flow.
+Keep the local-account password and other private configuration out of
+`appsettings*.json`. State-changing API requests require an antiforgery token.
 
 ### 1. Start the API
 
@@ -94,8 +98,47 @@ npm run dev
 ```
 
 Open <http://localhost:5199> (the dev server proxies `/api` to the backend on port 5080;
-set `VITE_API_BASE` to override the API URL).
-Sign in with the username and password configured above.
+set `VITE_API_BASE` to override the API URL). Sign in with an invited Supabase
+email and password. Vite reads the Supabase project URL and publishable key
+from `web/.env.local`; the API needs the corresponding `Supabase:Url` and
+`Supabase:PublishableKey` values in its own configuration.
+
+### Local Copilot chat
+
+The authenticated Copilot chat grounds answers with matching published KB
+playbooks and uses aggregated incident analytics for questions about trends,
+counts, and similar analysis. Ollama is the default local provider. Its default
+model is `qwen2.5:3b`; download it once if needed:
+
+```powershell
+ollama pull qwen2.5:3b
+```
+
+Ollama must be running on the API host. Configure another local Ollama endpoint
+or model with `Copilot__Ollama__BaseUrl` and `Copilot__Ollama__Model`. Keep
+Ollama's API private; do not expose port 11434 to the public internet.
+
+For hosted inference, the API can use Groq's OpenAI-compatible chat-completions
+endpoint. Set the provider and store the API key only in the API's user-secrets
+store or deployment secret manager:
+
+```powershell
+dotnet user-secrets set "Copilot:Provider" "Groq" --project src/IncidentIntelligence.Api
+dotnet user-secrets set "Copilot:Groq:ApiKey" "<your Groq API key>" --project src/IncidentIntelligence.Api
+```
+
+Alternatively, configure deployment secrets as `Copilot__Provider=Groq` and
+`Copilot__Groq__ApiKey=<secret>`. The endpoint and model default to
+`https://api.groq.com/openai/v1/` and `llama-3.3-70b-versatile`; override them
+with `Copilot__Groq__BaseUrl` and `Copilot__Groq__Model` if needed. The Groq
+base URL must use HTTPS. The key is used only by the API and is never exposed
+to the frontend. Ollama remains the default when `Copilot:Provider` is unset.
+
+When Groq is selected, the user's current question, recent conversation turns,
+matched KB excerpts, and (for analytics questions) aggregated incident analysis
+are sent to Groq to generate the response. Confirm your organization's data
+handling approval and Groq's current terms and account limits before using
+production data. A free-tier/API key does not imply a production SLA.
 
 ### Deploy without Azure
 
@@ -120,6 +163,20 @@ host the frontend on a separate origin, set `VITE_API_BASE` to the API URL and
 add that exact frontend origin to `Cors__AllowedOrigins`; browsers may block
 cross-site cookies, so same-origin reverse proxying is preferred.
 
+### Playbook article source
+
+The API defaults to `Data:PlaybookSource=Json`. Local JSON and CSV source exports
+are intentionally not checked in because they may contain private incident,
+contact, or internal knowledge-base data. For local JSON use, provide an
+approved file and set `Data__PlaybookSourceFilePath` and, when needed,
+`Data__SeedFilePath` to its location.
+
+To load articles from PostgreSQL, set `Database__Provider=Postgres`,
+`Data__PlaybookSource=Postgres`, and provide `ConnectionStrings__Postgres`
+through the host's secret/configuration manager. The API loads the PostgreSQL
+articles asynchronously in `SourceOrder` before accepting requests; if that
+load fails, it logs a warning and falls back to the configured JSON file.
+
 This local account is suitable for a trusted internal MVP. It is one shared
 account (not separate user provisioning, roles, password reset, or audit trail).
 For multiple individually managed users, use ASP.NET Core Identity with a
@@ -140,10 +197,10 @@ Neither option requires Azure.
 | GET | `/api/automation/opportunities` | AI automation discovery portfolio |
 | GET | `/api/clusters` | Cluster graph (nodes + links) |
 | GET | `/api/insights` | Executive insights & automation roadmap |
-| POST | `/api/copilot/ask` | Natural-language Copilot |
+| POST | `/api/copilot/ask` | Authenticated local AI Copilot grounded in incident analytics and KB playbooks |
 | POST | `/api/operations/triage` | Issue summary, five-phase investigation playbook, historical outcomes, resolution categories, and escalation owner |
 
-Triage returns concise playbook actions rather than KB article content. The Resolution Navigator is available from the global header on every page and the Dashboard Quick Actions; it is not a standalone sidebar destination.
+Triage returns concise playbook actions rather than KB article content. The Resolution Navigator opens as a dedicated full-page workspace from the global header, Dashboard Quick Actions, or module detail. The current triage response does not expose a KB article number or version. Investigation decisions remain in browser memory only; they are not persisted to the server and are lost on refresh, tab close, or sign-out.
 
 Nine available KB PDFs have been transformed into symptom-led decision playbooks. The Navigator does not render their article text; it presents issue symptoms, exact validation decisions, pass/fail next actions, expected outcomes, and escalation conditions. SQL and supporting API/role-validation evidence remain collapsed under **View Technical Checks**. Database guidance adapted from KB0102527 is attached to relevant account, access, site/location, migration, and DCIM scenarios. These are references for authorized Database team members only: the application does not execute SQL, and examples use placeholders. Follow approved read-only procedures and share only sanitized findings. Optional screenshots are shown in a separate collapsed **View Example(s)** panel when a playbook includes screenshot references. The current nine PDFs contain no embedded screenshots, so no screenshot panel appears for them. For future KBs, add approved screenshot files under `web/public/kb-screenshots` and set the matching playbook's `Screenshots` references to their `/kb-screenshots/...` paths.
 

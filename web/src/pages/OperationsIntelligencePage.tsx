@@ -250,7 +250,7 @@ export default function OperationsIntelligencePage() {
         title="Operations Intelligence"
         subtitle="Understand what support teams spend time investigating—and where consistent processes can improve outcomes."
         icon={<QueryStatsOutlinedIcon />}
-        action={<Chip icon={<FactCheckOutlinedIcon />} label="Playbook-led guidance" variant="outlined" />}
+        action={<Chip icon={<FactCheckOutlinedIcon />} label="Guided investigation" variant="outlined" />}
       />
       <OverviewTab />
     </Box>

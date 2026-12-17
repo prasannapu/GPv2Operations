@@ -61,6 +61,9 @@ public class DatasetService : IDatasetService
     {
         if (await _repository.CountAsync(cancellationToken) == 0)
         {
+            if (!_options.EnableCsvSeed)
+                return await GetStatusAsync(cancellationToken);
+
             var path = _options.SeedFilePath;
             if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
             {

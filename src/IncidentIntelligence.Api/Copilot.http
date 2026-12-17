@@ -1,0 +1,26 @@
+@baseUrl = http://localhost:5080
+@authCookie = replace-with-auth-cookie-value
+@antiforgeryCookie = replace-with-antiforgery-cookie-value
+@requestToken = replace-with-request-token
+
+### Ask the local GPv2 Copilot
+POST {{baseUrl}}/api/copilot/ask
+Content-Type: application/json
+Cookie: IncidentIntelligence.Auth={{authCookie}}; IncidentIntelligence.Antiforgery={{antiforgeryCookie}}
+X-CSRF-TOKEN: {{requestToken}}
+
+{
+  "message": "How should I investigate a GPv2 login issue?",
+  "history": []
+}
+
+### Stream a Copilot answer
+POST {{baseUrl}}/api/copilot/stream
+Content-Type: application/json
+Cookie: IncidentIntelligence.Auth={{authCookie}}; IncidentIntelligence.Antiforgery={{antiforgeryCookie}}
+X-CSRF-TOKEN: {{requestToken}}
+
+{
+  "message": "What should I check when users cannot log in?",
+  "history": []
+}

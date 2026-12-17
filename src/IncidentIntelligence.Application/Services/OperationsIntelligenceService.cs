@@ -47,13 +47,16 @@ public sealed class OperationsIntelligenceService : IOperationsIntelligenceServi
 
     private readonly IIncidentRepository _repository;
     private readonly ISupportKnowledgeRepository _supportKnowledgeRepository;
+    private readonly IInvestigationPlaybookLibrary _playbooks;
 
     public OperationsIntelligenceService(
         IIncidentRepository repository,
-        ISupportKnowledgeRepository supportKnowledgeRepository)
+        ISupportKnowledgeRepository supportKnowledgeRepository,
+        IInvestigationPlaybookLibrary playbooks)
     {
         _repository = repository;
         _supportKnowledgeRepository = supportKnowledgeRepository;
+        _playbooks = playbooks;
     }
 
     public async Task<OperationsDashboardDto> GetDashboardAsync(CancellationToken cancellationToken = default)
@@ -64,6 +67,7 @@ public sealed class OperationsIntelligenceService : IOperationsIntelligenceServi
         var coveredModules = snapshot.Modules.Where(module => module.IncidentCount > 0).ToList();
 
         return new OperationsDashboardDto(
+            _playbooks.All.Count,
             snapshot.Incidents.Count,
             coveredModules.Count,
             observed.Count,
@@ -275,23 +279,6 @@ public sealed class OperationsIntelligenceService : IOperationsIntelligenceServi
             DateTimeOffset.UtcNow);
     }
 
-    public async Task<KnowledgeHubDto> GetKnowledgeAsync(CancellationToken cancellationToken = default)
-    {
-        var snapshot = await BuildSnapshotAsync(cancellationToken);
-        return new KnowledgeHubDto(
-            snapshot.Modules.Select(module => new KnowledgeModuleDto(
-                module.Module.Key,
-                module.Module.Name,
-                module.Module.L1Checks,
-                module.Module.L2Checks,
-                module.Module.LessonsLearned,
-                module.Module.MonitoringSources,
-                module.Module.Runbooks,
-                module.Module.ValidationProcesses,
-                module.Module.KnownGaps)).ToArray(),
-            DateTimeOffset.UtcNow);
-    }
-
     private static readonly (string Label, string ModuleKey)[] QuickSelectPicks =
     [
         ("User Management", "roles-permissions"),
@@ -443,13 +430,22 @@ public sealed class OperationsIntelligenceService : IOperationsIntelligenceServi
                         ?? selectedThemes.FirstOrDefault()?.Title
                         ?? FindKnowledgeIssueType(relevantKnowledge, lower)
                         ?? $"{best.Module.Module.Name} issue";
-        var escalationTeam = playbook?.EscalationTeam
+        // Prefer the team named by the matched article; it owns this specific KB flow.
+        var relatedPlaybooks = _playbooks.Search(description, best.Module.Module.Name, 1);
+        var escalationTeam = relatedPlaybooks.FirstOrDefault()?.EscalationTeam
+            ?? playbook?.EscalationTeam
             ?? (isMigrationApprovalSync
                 ? "User Management / Integration / InSite owners"
                 : best.Module.Module.EscalationTeam);
-        var investigationPath = playbook?.Steps
-            ?? BuildInvestigationPath(
-                best.Module.Module, description, issueType, relevantKnowledge, supportKnowledge, escalationTeam);
+        // A triage result is one investigation, not a concatenation of several
+        // vaguely related KBs. Search can still be used elsewhere for discovery.
+        var curatedPath = playbook is not null && playbook.Steps.Count > 0
+            ? playbook.Steps
+            : BuildInvestigationPath(
+                best.Module.Module, description, issueType, relevantKnowledge, supportKnowledge);
+        var investigationPath = MergeInvestigationPath(
+            curatedPath,
+            relatedPlaybooks);
         var outcomes = resolutionCategories
             .Take(3)
             .Select(item => new OperationsCountDto(OutcomeLabel(item.Label), item.Count))
@@ -481,7 +477,155 @@ public sealed class OperationsIntelligenceService : IOperationsIntelligenceServi
             similarThemes,
             similarThemeGroups.Select(group => group.ToOpportunity()).ToArray(),
             playbook?.TechnicalEvidence ?? [],
-            playbook?.Screenshots ?? []);
+            playbook?.Screenshots ?? [],
+            relatedPlaybooks);
+    }
+
+    private static OperationsInvestigationStepDto[] MergeInvestigationPath(
+        IReadOnlyList<OperationsInvestigationStepDto> curatedPath,
+        IReadOnlyList<InvestigationPlaybookDto> relatedPlaybooks)
+    {
+        if (relatedPlaybooks.Count == 0 || relatedPlaybooks.All(playbook => playbook.InvestigationFlow.Count == 0))
+            return curatedPath.ToArray();
+
+        if (relatedPlaybooks.Count == 1)
+        {
+            var playbook = relatedPlaybooks[0];
+            var actionableFlow = playbook.InvestigationFlow
+                .Where(flowStep => !flowStep.StartsWith("Confirm the reported behavior matches this documented issue:", StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            if (actionableFlow.Length == 0) return curatedPath.ToArray();
+
+            return actionableFlow
+                .Select((flowStep, index) =>
+                {
+                    var flow = flowStep.Trim();
+                    var detail = FlowStepDetail(flow);
+                    var expectedOutcomeStart = detail.IndexOf("\nExpected outcome:", StringComparison.OrdinalIgnoreCase);
+                    var expectedResult = string.Empty;
+                    if (expectedOutcomeStart >= 0)
+                    {
+                        expectedResult = detail[(expectedOutcomeStart + "\nExpected outcome:".Length)..].Trim();
+                        detail = detail[..expectedOutcomeStart].TrimEnd();
+                    }
+
+                    return new OperationsInvestigationStepDto(
+                        index + 1,
+                        KnowledgeFlowCategory(flow) switch
+                        {
+                            "scope" or "source" => "Validation",
+                            "compare" => "Decision",
+                            "sync" => "Resolution",
+                            "destination" => "Verification",
+                            "technical" => "Technical Check",
+                            "escalation" => "Escalation",
+                            _ => "Validation"
+                        },
+                        FlowStepTitle(flow),
+                        detail,
+                        string.Empty,
+                        expectedResult,
+                        string.Empty,
+                        string.Empty);
+                })
+                .ToArray();
+        }
+
+        var hasDetailedCuratedChecks = curatedPath.Any(step =>
+            (step.Phase is "Validation" or "Verification")
+            && step.Detail.Length >= 110
+            && step.ExpectedResult.Length >= 60);
+        var steps = hasDetailedCuratedChecks
+            ? curatedPath.ToList()
+            : curatedPath.Where(step => step.Phase is not ("Issue" or "Validation" or "Verification")).ToList();
+        var insertAt = steps.FindIndex(step => step.Phase is "Resolution" or "Escalation");
+        if (insertAt < 0) insertAt = steps.Count;
+        foreach (var relatedPlaybook in relatedPlaybooks)
+        {
+            foreach (var flowStep in relatedPlaybook.InvestigationFlow)
+            {
+                var flow = flowStep.Trim();
+                var instruction = FlowStepDetail(flow);
+                var category = KnowledgeFlowCategory(flow);
+                if (steps.Any(step => string.Equals(step.Detail.Trim(), instruction, StringComparison.OrdinalIgnoreCase))) continue;
+
+                var phase = category switch
+                {
+                    "scope" => "Validation",
+                    "source" => "Validation",
+                    "compare" => "Decision",
+                    "sync" => "Resolution",
+                    "destination" => "Verification",
+                    "technical" => "Technical Check",
+                    "escalation" => "Escalation",
+                    _ => "Validation"
+                };
+
+                var title = FlowStepTitle(flow);
+                steps.Insert(insertAt, new OperationsInvestigationStepDto(
+                    0,
+                    phase,
+                    title,
+                    instruction,
+                    string.Empty,
+                    string.Empty,
+                    string.Empty,
+                    string.Empty));
+                insertAt++;
+            }
+        }
+
+        return steps.Select((step, index) => step with { Step = index + 1 }).ToArray();
+    }
+
+    private static string FlowStepTitle(string instruction)
+    {
+        var titleLine = instruction.IndexOf('\n');
+        if (titleLine >= 0) return instruction[..titleLine].Trim();
+
+        var text = Regex.Replace(instruction.Trim(), @"^(?:step\s+\d+[:.)-]?\s*|case\s+[a-z0-9]+[:.)-]?\s*)", string.Empty, RegexOptions.IgnoreCase);
+        var words = Regex.Matches(text, @"[\p{L}\p{N}][\p{L}\p{N}'/-]*")
+            .Cast<Match>()
+            .Select(match => match.Value)
+            .ToArray();
+        if (words.Length <= 5) return text.TrimEnd('.', ':', ';');
+
+        var label = string.Join(' ', words.Take(5));
+        return $"{label}…";
+    }
+
+    private static string FlowStepDetail(string instruction)
+    {
+        var titleLine = instruction.IndexOf('\n');
+        return titleLine >= 0 ? instruction[(titleLine + 1)..].Trim() : instruction.Trim();
+    }
+
+    private static string? KnowledgeFlowCategory(string flowStep)
+    {
+        var heading = flowStep.Split('\n', 2)[0].Trim();
+        if (Regex.IsMatch(heading, @"^(?:L[12]\s*[·-]\s*)?(?:escalat\w*|route to)\b", RegexOptions.IgnoreCase))
+            return "escalation";
+        if (ContainsAny(flowStep, "investigate http 400", "technical check", "l2 — investigate"))
+            return "technical";
+        if (ContainsAny(flowStep, "whitelist", "web-filtering bypass", "exclude each of these"))
+            return "sync";
+        if (ContainsAny(flowStep, "validate the fix", "validate resolution", "retest", "confirm successful portal access"))
+            return "destination";
+        if (ContainsAny(flowStep, "perform fix", "mitigation", "restart application", "rollback deployment", "clear cache", "fix configuration"))
+            return "sync";
+        if (ContainsAny(flowStep, "l2 ·", "l2 —"))
+            return "technical";
+        if (ContainsAny(flowStep, "prerequisite", "gather", "identify", "scope", "reproduce", "symptom"))
+            return "scope";
+        if (ContainsAny(flowStep, "destination"))
+            return "destination";
+        if (ContainsAny(flowStep, "verify", "validate", "current state", "source system"))
+            return "source";
+        if (ContainsAny(flowStep, "compare", "mismatch", "discrepancy"))
+            return "compare";
+        if (ContainsAny(flowStep, "trigger", "synchronization", "export", "re-send", "resend"))
+            return "sync";
+        return null;
     }
 
     private static SupportModuleKnowledge? FindRelevantKnowledge(
@@ -547,131 +691,97 @@ public sealed class OperationsIntelligenceService : IOperationsIntelligenceServi
         string description,
         string issueType,
         SupportModuleKnowledge? knowledge,
-        IReadOnlyList<SupportModuleKnowledge> allKnowledge,
-        string escalationTeam)
+        IReadOnlyList<SupportModuleKnowledge> allKnowledge)
     {
         var focus = $"{description} {issueType}".ToLowerInvariant();
         List<InvestigationStepContent> sourceChecks = module.Key == "facility-badge-access"
                                                       && ContainsAny(focus, "remote hands", "remote hand", "smart hands")
             ? BuildRemoteHandsChecks(module, allKnowledge)
             : knowledge is null ? [] : SelectKnowledgeChecks(knowledge, focus);
-        var knowledgeSignals = string.Join(' ', sourceChecks.Select(check =>
-            $"{check.Title} {check.Purpose} {check.ExpectedResult}")).ToLowerInvariant();
-        var hasScopeCheck = ContainsAny(knowledgeSignals, "account", "location", "permission", "role");
-        var hasHandoffCheck = ContainsAny(knowledgeSignals, "delivery", "synchronization", "export", "import", "routing", "service bus");
-        var isRemoteHands = ContainsAny(focus, "remote hands", "remote hand", "smart hands");
         var isMigrationApprovalSync = ContainsAny(focus, "approve additional charge", "additional charge")
                                       && ContainsAny(focus, "insite")
                                       && ContainsAny(focus, "remote hands", "remote hand", "migration", "migrat");
-        var isTicket = knowledge?.Key == "service-tickets" || module.Key == "ticket-case-visibility";
-        var isMigration = module.Key == "account-migration" || ContainsAny(focus, "migration", "onboard", "import");
-        var isLogin = module.Key == "login-authentication";
-        var isLocation = module.Key is "site-location" or "inventory-space" or "facility-badge-access";
-        var isUserAccess = knowledge?.Key == "user-management"
-                           || module.Key is "roles-permissions" or "login-authentication";
-
-        var validation = isRemoteHands
-            ? "Check requester access, selected site, account mapping, and request scope."
-            : isMigrationApprovalSync
-                ? "Check that the migration role mapping includes Approve Additional Charge and that the migrated user's InSite profile has the effective permission."
-            : isLogin
-                ? "Check account status, sign-in method, identity-provider response, and session state."
-            : isTicket && ContainsAny(focus, "create", "new", "submit")
-                ? "Check ticket-type routing, account/site scope, create permission, and supported request details."
-                : isTicket && ContainsAny(focus, "status", "stale", "update", "missing", "visibility")
-                    ? "Compare the source case, account scope, access, and the state currently shown to the user."
-                    : isMigration
-                        ? "Check the account mapping, imported user record, assigned role, and migration state."
-                        : isLocation
-                            ? "Check site visibility, parent-account hierarchy, and the current inventory record."
-                        : isUserAccess
-                            ? hasScopeCheck
-                                ? "Check the user record, account association, assigned role, and effective permissions."
-                                : "Check the affected user's identity and access scope."
-                            : module.Key == "integration-api"
-                                ? "Check endpoint configuration, authentication, request mapping, and the returned response."
-                                : module.Key == "reporting-notifications"
-                                    ? "Check recipient settings, subscription state, and the expected notification channel."
-                                    : module.Key == "performance-availability"
-                                        ? "Check service health, affected scope, and dependency or latency signals."
-                                        : "Confirm the affected user, account/site scope, permissions, and expected end state.";
-
-        var synchronization = isRemoteHands
-            ? "Trace the request through routing, delivery, approval, and fulfillment; find the first incomplete handoff."
-            : isMigrationApprovalSync
-                ? "Trace the authorization update from source role mapping through export/event processing to InSite; locate where the permission goes missing."
-            : isLogin
-                ? "Compare the identity-provider result, authorization decision, and application session."
-            : isTicket && ContainsAny(focus, "create", "new", "submit")
-                ? "Trace the submission to the target case system and confirm whether a case was created."
-                : isTicket
-                    ? "Trace the update from the source case through delivery and account import to the portal."
-                    : isMigration
-                        ? "Trace the account and role changes through import, export, and synchronization."
-                        : isLocation
-                            ? "Compare the authoritative site or inventory state with the portal and verify the latest update propagated."
-                        : module.Key == "integration-api"
-                            ? "Trace the request or event through delivery, retries, and the downstream response."
-                            : module.Key == "reporting-notifications"
-                                ? "Trace the notification event through processing, delivery, and recipient receipt."
-                        : hasHandoffCheck
-                            ? "Trace the relevant change through its source, integration handoff, and destination."
-                            : "Compare the source state with the state visible to the affected user.";
 
         var steps = new List<OperationsInvestigationStepDto>();
+        steps.Add(new OperationsInvestigationStepDto(
+            1,
+            "Issue",
+            "Confirm the reported symptom",
+            $"Record the affected workflow, scope, and expected versus actual behavior for {issueType}.",
+            string.Empty,
+            string.Empty,
+            string.Empty,
+            string.Empty));
+
         if (isMigrationApprovalSync)
         {
             steps.Add(new OperationsInvestigationStepDto(
-                1,
+                steps.Count + 1,
                 "Priority check",
                 "Verify Approve Additional Charge permission in InSite",
                 "For a migrated user whose Remote Hands request incorrectly asks for approval, compare the expected permission with the user's effective InSite permission. Trace the migration role mapping and authorization export/event if it is missing.",
                 "Check the migrated user's permission in InSite and the corresponding source role/mapping.",
                 "The permission is present in InSite and the request does not ask for approval solely because it is missing.",
                 "Capture the user's role, migration time, permission mapping, and export/event outcome. Route to the User Management, Integration, and InSite owners. Do not approve the request as a workaround.",
-                "Continue through the standard playbook to confirm the request and its downstream state."));
+                string.Empty));
         }
 
-        var firstPhaseStep = steps.Count + 1;
-        steps.AddRange(
-        [
-            new OperationsInvestigationStepDto(
-                firstPhaseStep, "Issue", "Classify the reported symptom",
-                $"Match the reported behavior to {issueType}; record the affected scope and expected versus actual state.",
-                "Identify the specific workflow and impact.",
-                "The symptom and affected workflow are specific enough to investigate.",
-                "Clarify the affected user, account/site, time, and expected behavior before changing data.",
-                "Continue to Validation."),
-            new OperationsInvestigationStepDto(
-                firstPhaseStep + 1, "Validation", validation,
-                "Check prerequisites at the source of the affected workflow.",
-                "L1: confirm the source data and access required by the workflow.",
-                "Access, mapping, and source data match the affected request.",
-                "Record the mismatch and route it to the team that owns that data or permission.",
-                "Continue to Verification."),
-            new OperationsInvestigationStepDto(
-                firstPhaseStep + 2, "Verification", synchronization,
-                "Locate the first handoff where the expected update is missing, delayed, or rejected.",
-                "L2: verify the source, export/event, and destination state agree.",
-                "The source and destination reflect the same intended state.",
-                "Capture the failed handoff and evidence, then escalate to the owning team.",
-                "Continue to Resolution."),
-            new OperationsInvestigationStepDto(
-                firstPhaseStep + 3, "Resolution", "Recheck the original workflow",
-                "Verify the expected end state without creating duplicate requests or changes.",
-                "Confirm recovery against the original user-visible symptom.",
-                "The user can complete the workflow and the resulting state is consistent.",
-                "Escalate with the remaining symptom, affected scope, and checks completed.",
-                "Record the outcome and resolution category."),
-            new OperationsInvestigationStepDto(
-                firstPhaseStep + 4, "Escalation", $"Escalate to {escalationTeam} if unresolved",
-                "Escalate when a validation or handoff fails, the issue remains after confirmation, or impact is broad.",
-                "Move unresolved or high-impact issues to the team that can act.",
-                "The owning team receives the evidence needed for its next action.",
-                $"Send expected versus actual behavior, affected scope, failed handoff, and checks completed to {escalationTeam}.",
-                "If resolved, document the outcome and stop.")
-        ]);
+        // Use the selected KB checks as the investigation itself. The old path
+        // calculated these checks but then discarded them and showed the same
+        // module-level validation/synchronization template for every issue.
+        if (sourceChecks.Count > 0)
+        {
+            foreach (var check in sourceChecks)
+            {
+                var instruction = string.IsNullOrWhiteSpace(check.Purpose) ? check.Title : check.Purpose.Trim();
+                var phase = KnowledgeStepPhase(check);
+                steps.Add(new OperationsInvestigationStepDto(
+                    steps.Count + 1,
+                    phase,
+                    check.Title,
+                    instruction,
+                    string.Empty,
+                    check.ExpectedResult,
+                    check.IfFailed ?? string.Empty,
+                    string.Empty));
+            }
+
+            return steps.ToArray();
+        }
+
+        // If no issue-specific KB checks matched, use this module's authored
+        // investigation flow instead of repeating a generic five-step template.
+        foreach (var instruction in module.InvestigationFlow)
+        {
+            var detail = instruction.Trim();
+            steps.Add(new OperationsInvestigationStepDto(
+                steps.Count + 1,
+                KnowledgeFlowCategory(detail) switch
+                {
+                    "scope" or "source" => "Validation",
+                    "compare" => "Decision",
+                    "sync" => "Resolution",
+                    "destination" => "Verification",
+                    "escalation" => "Escalation",
+                    _ => "Validation"
+                },
+                FlowStepTitle(detail),
+                detail,
+                string.Empty,
+                string.Empty,
+                string.Empty,
+                string.Empty));
+        }
         return steps.ToArray();
+    }
+
+    private static string KnowledgeStepPhase(InvestigationStepContent check)
+    {
+        var content = $"{check.Title} {check.Purpose} {check.Detail}";
+        if (ContainsAny(content, "escalat", "route to", "owning team")) return "Escalation";
+        if (ContainsAny(content, "resolve", "recovery", "corrective action", "re-import", "resend")) return "Resolution";
+        if (ContainsAny(content, "verify", "confirm", "compare", "trace", "validate", "check whether", "expected result")) return "Verification";
+        return "Validation";
     }
 
     private static string InvestigationDifficulty(
@@ -894,7 +1004,7 @@ public sealed class OperationsIntelligenceService : IOperationsIntelligenceServi
             return "If the user or role is missing, route the account and role evidence to the User Management / Access owner.";
         if (knowledge.Key == "user-management" && ContainsAny(content, "account", "inventory"))
             return "If the association or hierarchy is incorrect, route the mapping evidence to the Inventory / Migration owner.";
-        return "Record the failed check and continue to the next documented dependency.";
+        return string.Empty;
     }
 
     private static IReadOnlyList<SupportKnowledgeItem> KnowledgeItems(

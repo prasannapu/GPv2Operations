@@ -11,10 +11,14 @@ import CrisisAlertOutlinedIcon from '@mui/icons-material/CrisisAlertOutlined'
 import ManageSearchRoundedIcon from '@mui/icons-material/ManageSearchRounded'
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded'
 import DashboardOutlinedIcon from '@mui/icons-material/DashboardOutlined'
+import PlayCircleOutlineRoundedIcon from '@mui/icons-material/PlayCircleOutlineRounded'
+import TimelineRoundedIcon from '@mui/icons-material/TimelineRounded'
+import GridViewRoundedIcon from '@mui/icons-material/GridViewRounded'
 import { api } from '../api/client'
 import { useApi } from '../hooks/useApi'
 import { tokens } from '../theme'
 import { GlassCard } from '../components/GlassCard'
+import { MetricCard } from '../components/MetricCard'
 import { SectionHeading } from '../components/SectionHeading'
 import { ErrorState, PanelSkeleton } from '../components/States'
 import Stack from '../components/Flex'
@@ -28,11 +32,11 @@ export default function DashboardPage({ onStartInvestigation }: DashboardPagePro
   const navigate = useNavigate()
   const modules = useApi(api.getModules, [])
   const intelligence = useApi(api.getIntelligence, [])
+  const dashboard = useApi(api.getDashboard, [])
   const moduleRows = modules.data ?? []
   const intelligenceData = intelligence.data
   const readyModules = moduleRows.filter((module) => module.investigationPlaybooks.length > 0)
   const coverage = moduleRows.length === 0 ? 0 : (readyModules.length / moduleRows.length) * 100
-  const playbooks = [...new Set(moduleRows.flatMap((module) => module.investigationPlaybooks))]
   const themes = intelligenceData?.topRepeatedInvestigations ?? []
   const automationCandidate = intelligenceData?.topManualActivities[0]
   const topInvestigationArea = intelligenceData?.investigationAreaMix[0]
@@ -75,6 +79,47 @@ export default function DashboardPage({ onStartInvestigation }: DashboardPagePro
         icon={<DashboardOutlinedIcon />}
         action={<Chip label="Support team workspace" variant="outlined" />}
       />
+
+      <Box component="section" aria-label="Resolution coverage" sx={{ mb: 3 }}>
+        {dashboard.loading && !dashboard.data
+          ? <PanelSkeleton height={120} rows={1} />
+          : (
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', xl: 'repeat(4, 1fr)' }, gap: 1.75 }}>
+              <MetricCard
+                label="Investigation Playbooks"
+                value={dashboard.data?.investigationPlaybooks ?? 0}
+                subtitle="Guided flows ready for recurring issues"
+                accent={tokens.primary}
+                icon={<PlayCircleOutlineRoundedIcon />}
+                delay={0}
+              />
+              <MetricCard
+                label="Incident Patterns"
+                value={dashboard.data?.recurringThemes ?? 0}
+                subtitle="Recurring themes detected across incidents"
+                accent={tokens.violet}
+                icon={<TimelineRoundedIcon />}
+                delay={40}
+              />
+              <MetricCard
+                label="Module Coverage"
+                value={dashboard.data?.modulesCovered ?? 0}
+                subtitle="Support modules with guided resolution"
+                accent={tokens.success}
+                icon={<GridViewRoundedIcon />}
+                delay={80}
+              />
+              <MetricCard
+                label="Automation Opportunities"
+                value={dashboard.data?.automationCandidates ?? 0}
+                subtitle="Repeatable work ready to automate"
+                accent={tokens.accent}
+                icon={<AutoAwesomeOutlinedIcon />}
+                delay={120}
+              />
+            </Box>
+          )}
+      </Box>
 
       <Box component="section" aria-label="Quick actions" sx={{ mb: 3 }}>
         <SectionHeading overline="Get started" title="Quick Actions" />
@@ -232,24 +277,12 @@ export default function DashboardPage({ onStartInvestigation }: DashboardPagePro
                     <Box>
                       <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>Module coverage</Typography>
                       <Typography variant="body2" color="text.secondary">
-                        {readyModules.length} of {moduleRows.length} modules have guided investigation playbooks.
+                        {readyModules.length} of {moduleRows.length} modules have guided investigation coverage.
                       </Typography>
                     </Box>
                     <Chip label={`${Math.round(coverage)}% covered`} color={coverage >= 75 ? 'success' : 'default'} variant="outlined" />
                   </Stack>
                   <LinearProgress variant="determinate" value={coverage} sx={{ height: 7, borderRadius: 4 }} />
-                  <Box>
-                    <Typography variant="overline" color="text.secondary">Available Playbooks</Typography>
-                    {playbooks.length > 0
-                      ? (
-                        <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mt: 0.75 }}>
-                          {playbooks.map((playbook) => (
-                            <Chip key={playbook} size="small" variant="outlined" label={playbook} />
-                          ))}
-                        </Stack>
-                      )
-                      : <Typography variant="body2" color="text.secondary">No guided playbooks are currently available.</Typography>}
-                  </Box>
                 </Stack>
               </GlassCard>
             )}

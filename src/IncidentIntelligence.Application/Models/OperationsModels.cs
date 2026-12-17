@@ -26,6 +26,7 @@ public sealed record OperationsThemeDto(
 
 /// <summary>Top-level measures for the operations dashboard.</summary>
 public sealed record OperationsDashboardDto(
+    int InvestigationPlaybooks,
     int IncidentsAnalysed,
     int ModulesCovered,
     int RecurringThemes,
@@ -122,23 +123,6 @@ public sealed record P1CommandCenterDto(
     int ModulesCovered,
     double AverageReadiness,
     string Notice,
-    DateTimeOffset GeneratedAt);
-
-/// <summary>Client-safe knowledge for one module. Architecture detail is intentionally excluded.</summary>
-public sealed record KnowledgeModuleDto(
-    string Key,
-    string Name,
-    IReadOnlyList<string> L1Checks,
-    IReadOnlyList<string> L2Checks,
-    IReadOnlyList<string> OperationalLearnings,
-    IReadOnlyList<string> MonitoringInformation,
-    IReadOnlyList<string> Runbooks,
-    IReadOnlyList<string> ValidationProcesses,
-    IReadOnlyList<string> KnownGaps);
-
-/// <summary>Knowledge Hub payload.</summary>
-public sealed record KnowledgeHubDto(
-    IReadOnlyList<KnowledgeModuleDto> Modules,
     DateTimeOffset GeneratedAt);
 
 /// <summary>Overview section of a module detail page.</summary>
@@ -246,4 +230,5 @@ public sealed record OperationsTriageDto(
     IReadOnlyList<OperationsThemeDto> SimilarIncidentThemes,
     IReadOnlyList<OperationsAutomationOpportunityDto> RelatedAutomationOpportunities,
     IReadOnlyList<OperationsTechnicalEvidenceDto> TechnicalEvidence,
-    IReadOnlyList<OperationsScreenshotDto> Screenshots);
+    IReadOnlyList<OperationsScreenshotDto> Screenshots,
+    IReadOnlyList<InvestigationPlaybookDto> RelatedPlaybooks);

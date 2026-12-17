@@ -132,7 +132,7 @@ export default function ModuleDetailPage({ onStartInvestigation }: { onStartInve
         <GlassCard>
           <SectionHeading overline="Investigation playbook" title="Start with the issue you are investigating" />
           <Typography variant="body2" sx={{ color: 'text.secondary', mb: 1.5 }}>
-            Source knowledge stays out of this view. The Resolution Navigator presents guided checks and next actions for a specific issue.
+            The Resolution Navigator turns a specific issue into a guided investigation flow with clear next actions.
           </Typography>
           <Button variant="contained" onClick={() => onStartInvestigation(summary.name)}>Start investigation</Button>
         </GlassCard>

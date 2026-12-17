@@ -1,11 +1,17 @@
 using IncidentIntelligence.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 
 namespace IncidentIntelligence.Infrastructure.Persistence;
 
 public class IncidentDbContext : DbContext
 {
     public IncidentDbContext(DbContextOptions<IncidentDbContext> options) : base(options) { }
+
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+    {
+        optionsBuilder.ReplaceService<IModelCacheKeyFactory, ProviderAwareModelCacheKeyFactory>();
+    }
 
     public DbSet<Incident> Incidents => Set<Incident>();
 
@@ -16,6 +22,8 @@ public class IncidentDbContext : DbContext
     public DbSet<SupportKnowledgeSection> SupportKnowledgeSections => Set<SupportKnowledgeSection>();
 
     public DbSet<SupportKnowledgeItem> SupportKnowledgeItems => Set<SupportKnowledgeItem>();
+
+    public DbSet<KnowledgeArticle> KnowledgeArticles => Set<KnowledgeArticle>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -35,9 +43,21 @@ public class IncidentDbContext : DbContext
         incident.Property(i => i.Priority).HasConversion<int>();
         incident.Property(i => i.Status).HasConversion<int>();
 
+        var isPostgres = Database.ProviderName == "Npgsql.EntityFrameworkCore.PostgreSQL";
+        if (isPostgres)
+        {
+            incident.Property(i => i.OpenedDate).HasColumnType("timestamp without time zone");
+            incident.Property(i => i.ClosedDate).HasColumnType("timestamp without time zone");
+            incident.Property(i => i.UpdatedDate).HasColumnType("timestamp without time zone");
+        }
+
         incident.OwnsMany(i => i.WorkNotes, b =>
         {
             b.ToJson();
+            if (isPostgres)
+            {
+                b.Property(note => note.Timestamp).HasColumnType("timestamp without time zone");
+            }
         });
 
         var dataset = modelBuilder.Entity<DatasetInfo>();
@@ -79,6 +99,30 @@ public class IncidentDbContext : DbContext
         knowledgeItem.Property(item => item.Title).IsRequired().HasMaxLength(512);
         knowledgeItem.Property(item => item.Description).HasMaxLength(4000);
         knowledgeItem.Property(item => item.BusinessValue).HasMaxLength(2000);
+
+        if (isPostgres)
+        {
+            var knowledgeArticle = modelBuilder.Entity<KnowledgeArticle>();
+            knowledgeArticle.ToTable("KnowledgeArticles");
+            knowledgeArticle.HasKey(article => article.Id);
+            knowledgeArticle.Property(article => article.Id).ValueGeneratedOnAdd();
+            knowledgeArticle.HasIndex(article => article.SourceOrder).IsUnique();
+            knowledgeArticle.HasIndex(article => new { article.Number, article.Version }).IsUnique();
+
+            knowledgeArticle.Property(article => article.SourceOrder).IsRequired();
+            knowledgeArticle.Property(article => article.Number).IsRequired().HasColumnType("text");
+            knowledgeArticle.Property(article => article.Version).IsRequired().HasColumnType("text");
+            knowledgeArticle.Property(article => article.ShortDescription).IsRequired().HasColumnType("text");
+            knowledgeArticle.Property(article => article.Author).IsRequired().HasColumnType("text");
+            knowledgeArticle.Property(article => article.Category).IsRequired().HasColumnType("text");
+            knowledgeArticle.Property(article => article.Workflow).IsRequired().HasColumnType("text");
+            knowledgeArticle.Property(article => article.UpdatedRaw).IsRequired().HasColumnType("text");
+            knowledgeArticle.Property(article => article.ArticleBody).IsRequired().HasColumnType("text");
+        }
+        else
+        {
+            modelBuilder.Ignore<KnowledgeArticle>();
+        }
 
         base.OnModelCreating(modelBuilder);
     }

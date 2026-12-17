@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Net.Http.Headers;
 using System.Security.Claims;
 using IncidentIntelligence.Api.Authentication;
 using Microsoft.AspNetCore.Antiforgery;
@@ -13,6 +14,7 @@ namespace IncidentIntelligence.Api.Controllers;
 [Route("api/auth")]
 public sealed class AuthController(
     ILocalAuthenticationService authentication,
+    ISupabaseAccessTokenValidator supabaseTokenValidator,
     IAntiforgery antiforgery) : ControllerBase
 {
     /// <summary>Provides an antiforgery token for subsequent state-changing requests.</summary>
@@ -43,6 +45,62 @@ public sealed class AuthController(
             new AuthenticationProperties { IsPersistent = false });
 
         return Ok(new AuthenticatedUserResponse(authentication.Username));
+    }
+
+    /// <summary>Exchanges a verified Supabase access token for the application cookie.</summary>
+    [AllowAnonymous]
+    [HttpPost("session")]
+    public async Task<ActionResult<AuthenticatedUserResponse>> CreateSupabaseSession(
+        CancellationToken cancellationToken)
+    {
+        if (!AuthenticationHeaderValue.TryParse(
+                Request.Headers.Authorization.ToString(),
+                out var authorization)
+            || !string.Equals(authorization.Scheme, "Bearer", StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(authorization.Parameter))
+            return Unauthorized(new ProblemDetails { Title = "A valid Supabase session is required." });
+
+        SupabaseAuthenticatedUser? user;
+        try
+        {
+            user = await supabaseTokenValidator.ValidateAsync(authorization.Parameter, cancellationToken);
+        }
+        catch (InvalidOperationException)
+        {
+            return StatusCode(
+                StatusCodes.Status503ServiceUnavailable,
+                new ProblemDetails { Title = "Supabase authentication is not configured." });
+        }
+        catch (HttpRequestException)
+        {
+            return StatusCode(
+                StatusCodes.Status503ServiceUnavailable,
+                new ProblemDetails { Title = "Supabase authentication is temporarily unavailable." });
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return StatusCode(
+                StatusCodes.Status503ServiceUnavailable,
+                new ProblemDetails { Title = "Supabase authentication is temporarily unavailable." });
+        }
+
+        if (user is null)
+            return Unauthorized(new ProblemDetails { Title = "The Supabase session is invalid or expired." });
+
+        var identity = new ClaimsIdentity(
+            [
+                new Claim(ClaimTypes.NameIdentifier, user.Id),
+                new Claim(ClaimTypes.Name, user.Email),
+                new Claim(ClaimTypes.Email, user.Email),
+                new Claim("sub", user.Id),
+            ],
+            CookieAuthenticationDefaults.AuthenticationScheme);
+        await HttpContext.SignInAsync(
+            CookieAuthenticationDefaults.AuthenticationScheme,
+            new ClaimsPrincipal(identity),
+            new AuthenticationProperties { IsPersistent = false });
+
+        return Ok(new AuthenticatedUserResponse(user.Email));
     }
 
     /// <summary>Returns the currently authenticated application user.</summary>

@@ -1,15 +1,13 @@
 import { useState, type FormEvent } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import CircularProgress from '@mui/material/CircularProgress'
-import Divider from '@mui/material/Divider'
 import IconButton from '@mui/material/IconButton'
 import InputAdornment from '@mui/material/InputAdornment'
 import Paper from '@mui/material/Paper'
 import TextField from '@mui/material/TextField'
-import Tooltip from '@mui/material/Tooltip'
 import Typography from '@mui/material/Typography'
 import ArrowForwardRoundedIcon from '@mui/icons-material/ArrowForwardRounded'
 import AutoAwesomeOutlinedIcon from '@mui/icons-material/AutoAwesomeOutlined'
@@ -24,6 +22,7 @@ import QueryStatsOutlinedIcon from '@mui/icons-material/QueryStatsOutlined'
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded'
 import { ApiError, authApi, type AuthenticatedUser } from '../api/client'
 import Stack from '../components/Flex'
+import { supabase } from '../auth/supabaseClient'
 
 const lifecycleSteps = [
   { title: 'Investigate', icon: SearchRoundedIcon },
@@ -38,27 +37,52 @@ export default function LoginPage({ onLogin }: { onLogin: (user: AuthenticatedUs
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
+  const [showHelp, setShowHelp] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const location = useLocation()
   const navigate = useNavigate()
+  const passwordSetupSuccess =
+    (location.state as { passwordSetupSuccess?: boolean } | null)?.passwordSetupSuccess === true
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
     setSubmitting(true)
+    let providerSessionEstablished = false
     try {
-      const user = await authApi.login(username, password)
+      const { data, error: supabaseError } = await supabase.auth.signInWithPassword({
+        email: username.trim(),
+        password,
+      })
+      if (supabaseError || !data.session) {
+        setError('The email or password is incorrect.')
+        return
+      }
+
+      providerSessionEstablished = true
+      const user = await authApi.exchangeSupabaseSession(data.session.access_token)
       onLogin(user)
       const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname
       navigate(from?.startsWith('/') && from !== '/login' ? from : '/dashboard', { replace: true })
     } catch (loginError) {
-      setError(
-        loginError instanceof ApiError && loginError.status === 401
-          ? 'The email or password is incorrect.'
-          : loginError instanceof Error
-            ? loginError.message
-            : 'Could not sign in. Please try again.',
-      )
+      let cleanupSucceeded = true
+      if (providerSessionEstablished) {
+        try {
+          const { error: signOutError } = await supabase.auth.signOut({ scope: 'local' })
+          cleanupSucceeded = !signOutError
+        } catch {
+          cleanupSucceeded = false
+        }
+      }
+
+      const message = loginError instanceof ApiError && loginError.status === 401
+        ? 'The email or password is incorrect.'
+        : loginError instanceof ApiError && loginError.status === 503
+          ? 'The sign-in service is temporarily unavailable. Please try again.'
+          : 'Could not establish your application session. Please try again.'
+      setError(cleanupSucceeded
+        ? message
+        : `${message} The temporary sign-in session could not be cleared; reload the page before retrying.`)
     } finally {
       setSubmitting(false)
     }
@@ -120,10 +144,8 @@ export default function LoginPage({ onLogin }: { onLogin: (user: AuthenticatedUs
           maxWidth: 760,
           mx: 'auto',
           minHeight: 0,
-          flex: 1,
-          gap: { xs: 2, sm: 2.5, lg: 3 },
-          '@media (max-height: 700px)': { gap: 1.5 },
-          '& > :last-child': { mt: 'auto' },
+          gap: { xs: 2, sm: 2.25, lg: 2.5 },
+          '@media (max-height: 700px)': { gap: 1.25 },
         }}>
           <Stack direction="row" spacing={1.5} alignItems="center">
             <Box sx={{
@@ -175,12 +197,34 @@ export default function LoginPage({ onLogin }: { onLogin: (user: AuthenticatedUs
                 '@media (max-height: 700px)': { mt: 0.75, fontSize: '0.88rem', lineHeight: 1.35 },
               }}
             >
-              Faster investigations.
-              <br />
-              Smarter escalations.
-              <br />
-              Continuous improvement.
+              Investigate faster. Resolve smarter.
             </Typography>
+          </Box>
+
+          <Box>
+            <Typography sx={{ mb: 1, color: '#334155', fontSize: '0.86rem', fontWeight: 650 }}>
+              Supporting incident investigation through:
+            </Typography>
+            <Box
+              component="ul"
+              sx={{
+                display: 'grid',
+                gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(2, minmax(0, 1fr))' },
+                columnGap: 2,
+                rowGap: 0.65,
+                m: 0,
+                pl: 2.25,
+                color: '#52637A',
+                fontSize: '0.82rem',
+                lineHeight: 1.4,
+                '& li::marker': { color: '#2563EB' },
+              }}
+            >
+              <li>Incident intelligence</li>
+              <li>Knowledge-driven troubleshooting</li>
+              <li>Guided investigation playbooks</li>
+              <li>Faster resolution and escalation</li>
+            </Box>
           </Box>
 
           <LifecycleFlow />
@@ -212,7 +256,7 @@ export default function LoginPage({ onLogin }: { onLogin: (user: AuthenticatedUs
           sx={{
             width: '100%',
             maxWidth: 386,
-            p: { xs: 3, sm: 'clamp(18px, 3.2vh, 36px)' },
+            p: { xs: 2.5, sm: 'clamp(18px, 2.6vh, 26px)' },
             color: '#E2E8F0',
             bgcolor: 'rgba(15,23,42,0.96)',
             background: 'linear-gradient(145deg, rgba(30,41,59,0.98), rgba(15,23,42,0.98))',
@@ -223,7 +267,7 @@ export default function LoginPage({ onLogin }: { onLogin: (user: AuthenticatedUs
             '@media (max-height: 480px)': { p: 1 },
           }}
         >
-          <Stack spacing={{ xs: 2, sm: 'clamp(8px, 1.2vh, 14px)', md: 'clamp(8px, 1.2vh, 14px)' }} sx={{
+          <Stack spacing={{ xs: 1.5, sm: 'clamp(8px, 1.1vh, 12px)' }} sx={{
             '@media (max-height: 480px)': { gap: '4px !important' },
           }}>
             <Box>
@@ -234,9 +278,11 @@ export default function LoginPage({ onLogin }: { onLogin: (user: AuthenticatedUs
               }}>
                 <LockOutlinedIcon fontSize="small" />
               </Box>
-              <Typography variant="h5" sx={{ mb: 2, color: '#F8FAFC', fontWeight: 740, letterSpacing: '-0.02em' }}>Sign in to GPv2 Operations</Typography>
-              <Typography variant="body2" sx={{ color: '#A8B5C9', mt: 0.8, '@media (max-height: 480px)': { display: 'none' } }}>
-                Sign in to continue.
+              <Typography variant="h5" sx={{ mb: 0.75, color: '#F8FAFC', fontWeight: 740, letterSpacing: '-0.02em' }}>
+                Welcome to GPv2
+              </Typography>
+              <Typography variant="body2" sx={{ color: '#A8B5C9', '@media (max-height: 480px)': { display: 'none' } }}>
+                Sign in to access your operations workspace.
               </Typography>
             </Box>
 
@@ -245,14 +291,14 @@ export default function LoginPage({ onLogin }: { onLogin: (user: AuthenticatedUs
               border: '1px solid rgba(248,113,113,0.3)',
               '& .MuiAlert-icon': { color: '#FCA5A5' },
             }}>{error}</Alert>}
+            {passwordSetupSuccess && (
+              <Alert severity="success">
+                Your password has been set. You can now sign in.
+              </Alert>
+            )}
 
             <Box component="form" onSubmit={(event) => void handleSubmit(event)}>
-              <Stack spacing={0} sx={{
-                '& > :nth-of-type(2)': { mt: { xs: '28px', md: 'calc(clamp(10px, 1.7vh, 18px) + 12px)' } },
-                '@media (max-height: 480px)': {
-                  '& > :nth-of-type(2)': { mt: '18px' },
-                },
-              }}>
+              <Stack spacing={1.5}>
                 <TextField
                   autoFocus
                   required
@@ -267,7 +313,7 @@ export default function LoginPage({ onLogin }: { onLogin: (user: AuthenticatedUs
                       startAdornment: <InputAdornment position="start"><Typography variant="body2" sx={{ color: '#CBD5E1' }}>@</Typography></InputAdornment>,
                     },
                   }}
-                  sx={{ ...darkFieldSx, '@media (max-height: 480px)': { '& .MuiInputBase-root': { height: 40 } } }}
+                  sx={darkFieldSx}
                 />
                 <TextField
                   required
@@ -296,7 +342,7 @@ export default function LoginPage({ onLogin }: { onLogin: (user: AuthenticatedUs
                       ),
                     },
                   }}
-                  sx={{ ...darkFieldSx, '@media (max-height: 480px)': { '& .MuiInputBase-root': { height: 40 } } }}
+                  sx={darkFieldSx}
                 />
                 <Button
                   type="submit"
@@ -305,9 +351,7 @@ export default function LoginPage({ onLogin }: { onLogin: (user: AuthenticatedUs
                   disabled={submitting}
                   endIcon={!submitting && <ArrowForwardRoundedIcon />}
                   sx={{
-                    mt: { xs: '32px', md: 'calc(clamp(10px, 1.7vh, 18px) + 16px)' },
-                    minHeight: { xs: 48, md: 'clamp(42px, 5vh, 48px)' },
-                    '@media (max-height: 480px)': { mt: '20px', minHeight: 34 },
+                    minHeight: 46,
                     bgcolor: '#2563EB',
                     color: '#fff',
                     fontWeight: 700,
@@ -320,29 +364,50 @@ export default function LoginPage({ onLogin }: { onLogin: (user: AuthenticatedUs
               </Stack>
             </Box>
 
-            <Divider sx={{ borderColor: 'rgba(148,163,184,0.2)' }}>
-              <Typography variant="caption" sx={{ px: 0.5, color: '#7C8DA5' }}>OR</Typography>
-            </Divider>
+            <Button
+              component={RouterLink}
+              to="/forgot-password"
+              state={location.state}
+              size="small"
+              variant="text"
+              sx={{
+                alignSelf: 'center',
+                color: '#93C5FD',
+                textTransform: 'none',
+                textDecoration: 'underline',
+                '&:hover': { bgcolor: 'rgba(147,197,253,0.08)', textDecoration: 'underline' },
+              }}
+            >
+              Forgot Password?
+            </Button>
 
-            <Tooltip title="Microsoft sign-in is not configured for this application">
-              <span>
-                <Button
-                  fullWidth
-                  size="large"
-                  disabled
-                  startIcon={<MicrosoftMark />}
-                  sx={{
-                    minHeight: { xs: 46, md: 'clamp(40px, 4.8vh, 46px)' },
-                    '@media (max-height: 480px)': { minHeight: 32 },
-                    color: '#CBD5E1',
-                    border: '1px solid rgba(148,163,184,0.25)',
-                    '&.Mui-disabled': { color: '#8190A5', borderColor: 'rgba(148,163,184,0.18)' },
-                  }}
-                >
-                  Continue with Microsoft
-                </Button>
-              </span>
-            </Tooltip>
+            <Typography variant="caption" sx={{ color: '#A8B5C9', textAlign: 'center' }}>
+              Use your Praval work account to continue.
+            </Typography>
+
+            <Box sx={{ textAlign: 'center' }}>
+              <Button
+                type="button"
+                size="small"
+                variant="text"
+                aria-expanded={showHelp}
+                onClick={() => setShowHelp((visible) => !visible)}
+                sx={{
+                  minHeight: 30,
+                  color: '#93C5FD',
+                  textTransform: 'none',
+                  textDecoration: 'underline',
+                  '&:hover': { bgcolor: 'rgba(147,197,253,0.08)', textDecoration: 'underline' },
+                }}
+              >
+                Need help?
+              </Button>
+              {showHelp && (
+                <Typography role="status" variant="caption" sx={{ display: 'block', mt: 0.5, color: '#CBD5E1' }}>
+                  For sign-in assistance, contact your GPv2 administrator.
+                </Typography>
+              )}
+            </Box>
 
           </Stack>
         </Paper>
@@ -359,7 +424,7 @@ function LifecycleFlow() {
       sx={{
         width: '100%',
         maxWidth: 700,
-        mt: { xs: 1, sm: 2, lg: 3 },
+        mt: { xs: 0.5, sm: 1, lg: 1.5 },
         '@keyframes lifecycleArrowProgress': {
           '0%, 100%': { transform: 'translateX(0)' },
           '50%': { transform: 'translateX(4px)' },
@@ -401,7 +466,7 @@ function LifecycleFlow() {
           >
             <Stack
               alignItems="center"
-              spacing={0.8}
+              spacing={0.5}
               sx={{
                 minWidth: 0,
                 color: '#475569',
@@ -410,8 +475,8 @@ function LifecycleFlow() {
             >
               <Box
                 sx={{
-                  width: 42,
-                  height: 42,
+                  width: 34,
+                  height: 34,
                   display: 'grid',
                   placeItems: 'center',
                   borderRadius: '50%',
@@ -420,7 +485,7 @@ function LifecycleFlow() {
                   border: '1px solid #DBEAFE',
                 }}
               >
-                <Icon sx={{ fontSize: 20 }} />
+                <Icon sx={{ fontSize: 17 }} />
               </Box>
               <Typography
                 sx={{
@@ -458,17 +523,6 @@ function LifecycleFlow() {
   )
 }
 
-function MicrosoftMark() {
-  return (
-    <Box aria-hidden="true" sx={{ width: 16, height: 16, display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gridTemplateRows: 'repeat(2, 1fr)', gap: '2px' }}>
-      <Box sx={{ bgcolor: '#F25022' }} />
-      <Box sx={{ bgcolor: '#7FBA00' }} />
-      <Box sx={{ bgcolor: '#00A4EF' }} />
-      <Box sx={{ bgcolor: '#FFB900' }} />
-    </Box>
-  )
-}
-
 const darkFieldSx = {
   '& .MuiInputLabel-root': { color: '#CBD5E1' },
   '& .MuiInputLabel-root.Mui-focused': { color: '#93C5FD' },
@@ -477,7 +531,7 @@ const darkFieldSx = {
     bgcolor: '#1E293B',
   },
   '& .MuiOutlinedInput-root': {
-    minHeight: 54,
+    minHeight: 48,
     color: '#F1F5F9',
     bgcolor: 'rgba(15,23,42,0.52)',
     '& fieldset': { borderColor: 'rgba(148,163,184,0.28)' },

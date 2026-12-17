@@ -6,7 +6,9 @@ namespace IncidentIntelligence.Api.Controllers;
 
 [ApiController]
 [Route("api/operations")]
-public sealed class OperationsController(IOperationsIntelligenceService operations) : ControllerBase
+public sealed class OperationsController(
+    IOperationsIntelligenceService operations,
+    IInvestigationPlaybookLibrary playbooks) : ControllerBase
 {
     [HttpGet("dashboard")]
     public Task<OperationsDashboardDto> Dashboard(CancellationToken cancellationToken)
@@ -46,13 +48,13 @@ public sealed class OperationsController(IOperationsIntelligenceService operatio
     public Task<P1CommandCenterDto> P1([FromQuery] string? module, CancellationToken cancellationToken)
         => operations.GetP1CommandCenterAsync(module, cancellationToken);
 
-    [HttpGet("knowledge")]
-    public Task<KnowledgeHubDto> Knowledge(CancellationToken cancellationToken)
-        => operations.GetKnowledgeAsync(cancellationToken);
-
     [HttpGet("triage/quick-select")]
     public Task<IReadOnlyList<OperationsQuickSelectDto>> TriageQuickSelect(CancellationToken cancellationToken)
         => operations.GetTriageQuickSelectAsync(cancellationToken);
+
+    [HttpGet("triage/suggestions")]
+    public IReadOnlyList<string> TriageSuggestions()
+        => playbooks.GetSuggestedIssues();
 
     [HttpPost("triage")]
     public async Task<ActionResult<OperationsTriageDto>> Triage(

@@ -1,6 +1,8 @@
 import type {
   AutomationDiscovery,
-  KnowledgeHub,
+  CopilotChatResponse,
+  CopilotChatStreamEvent,
+  CopilotChatTurn,
   OperationsDashboard,
   OperationsIntelligence,
   OperationsModuleCard,
@@ -73,7 +75,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
         // Keep the status-based message if the response body cannot be read.
       }
     }
-    if (response.status === 401 && !['/api/auth/login', '/api/auth/csrf'].includes(path)) {
+    if (response.status === 401 && !['/api/auth/login', '/api/auth/session', '/api/auth/csrf'].includes(path)) {
       window.dispatchEvent(new Event('auth-expired'))
     }
     throw new ApiError(detail, response.status)
@@ -97,6 +99,15 @@ export const authApi = {
     await getCsrfToken()
     return user
   },
+  exchangeSupabaseSession: async (accessToken: string) => {
+    const user = await request<AuthenticatedUser>('/api/auth/session', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    })
+    csrfToken = null
+    await getCsrfToken()
+    return user
+  },
   logout: async () => {
     await request<void>('/api/auth/logout', { method: 'POST' })
     csrfToken = null
@@ -112,11 +123,81 @@ export const api = {
   getIntelligence: () => request<OperationsIntelligence>('/api/operations/intelligence'),
   getAutomation: () => request<AutomationDiscovery>('/api/operations/automation'),
   getP1: (module?: string) => request<P1CommandCenter>(`/api/operations/p1${buildQuery({ module })}`),
-  getKnowledge: () => request<KnowledgeHub>('/api/operations/knowledge'),
   getTriageQuickSelect: () => request<OperationsQuickSelect[]>('/api/operations/triage/quick-select'),
+  getTriageSuggestions: () => request<string[]>('/api/operations/triage/suggestions'),
   triage: (description: string, moduleKey?: string) =>
     request<OperationsTriageResult>('/api/operations/triage', {
       method: 'POST',
       body: JSON.stringify({ description, moduleKey }),
     }),
+  askCopilot: (message: string, history: CopilotChatTurn[]) =>
+    request<CopilotChatResponse>('/api/copilot/ask', {
+      method: 'POST',
+      body: JSON.stringify({ message, history }),
+    }),
+  streamCopilot: async (
+    message: string,
+    history: CopilotChatTurn[],
+    onEvent: (event: CopilotChatStreamEvent) => void,
+    signal?: AbortSignal,
+  ) => {
+    const path = '/api/copilot/stream'
+    const headers = new Headers({ 'Content-Type': 'application/json' })
+    headers.set('X-CSRF-TOKEN', await getCsrfToken())
+    const response = await fetch(`${API_BASE}${path}`, {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify({ message, history }),
+      signal,
+    })
+
+    if (!response.ok) {
+      let detail = `Request failed (${response.status})`
+      try {
+        const body = await response.json() as { title?: string; detail?: string; error?: string }
+        detail = body.title ?? body.detail ?? body.error ?? detail
+      } catch {
+        try {
+          detail = await response.text() || detail
+        } catch {
+          // Keep the status-based message if the response body cannot be read.
+        }
+      }
+      if (response.status === 401) window.dispatchEvent(new Event('auth-expired'))
+      throw new ApiError(detail, response.status)
+    }
+
+    if (!response.body) throw new ApiError('The Copilot stream was unavailable.', response.status)
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let pending = ''
+    let receivedCompletion = false
+
+    while (true) {
+      const { done, value } = await reader.read()
+      pending += decoder.decode(value, { stream: !done })
+      let newline = pending.indexOf('\n')
+      while (newline >= 0) {
+        const line = pending.slice(0, newline).trim()
+        pending = pending.slice(newline + 1)
+        if (line) {
+          const event = JSON.parse(line) as CopilotChatStreamEvent
+          if (event.type === 'error') throw new ApiError(event.error ?? 'The Copilot response was interrupted.', 502)
+          if (event.type === 'done') receivedCompletion = true
+          onEvent(event)
+        }
+        newline = pending.indexOf('\n')
+      }
+      if (done) break
+    }
+
+    if (pending.trim()) {
+      const event = JSON.parse(pending) as CopilotChatStreamEvent
+      if (event.type === 'error') throw new ApiError(event.error ?? 'The Copilot response was interrupted.', 502)
+      if (event.type === 'done') receivedCompletion = true
+      onEvent(event)
+    }
+    if (!receivedCompletion) throw new ApiError('The Copilot response ended before it was complete. Please try again.', 502)
+  },
 }

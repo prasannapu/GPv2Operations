@@ -64,7 +64,6 @@ public interface IOperationsIntelligenceService
     Task<OperationsIntelligenceDto> GetOperationsAsync(CancellationToken cancellationToken = default);
     Task<AutomationDiscoveryDto> GetAutomationAsync(CancellationToken cancellationToken = default);
     Task<P1CommandCenterDto> GetP1CommandCenterAsync(string? module, CancellationToken cancellationToken = default);
-    Task<KnowledgeHubDto> GetKnowledgeAsync(CancellationToken cancellationToken = default);
     Task<IReadOnlyList<OperationsQuickSelectDto>> GetTriageQuickSelectAsync(CancellationToken cancellationToken = default);
     Task<OperationsTriageDto> TriageAsync(string description, string? moduleKey = null, CancellationToken cancellationToken = default);
 }
@@ -72,6 +71,14 @@ public interface IOperationsIntelligenceService
 public interface ICopilotService
 {
     Task<CopilotResponseDto> AskAsync(CopilotRequest request, CancellationToken cancellationToken = default);
+}
+
+public interface ICopilotChatService
+{
+    Task<CopilotChatResponse> AskAsync(CopilotChatRequest request, CancellationToken cancellationToken = default);
+    IAsyncEnumerable<CopilotChatStreamEvent> StreamAsync(
+        CopilotChatRequest request,
+        CancellationToken cancellationToken = default);
 }
 
 public interface IInsightPipelineService
@@ -99,4 +106,40 @@ public interface IDatasetService
 public class DatasetOptions
 {
     public string? SeedFilePath { get; set; }
+
+    public bool EnableCsvSeed { get; set; } = true;
+}
+
+/// <summary>
+/// Hidden, in-memory library of investigation playbooks derived from the bundled support
+/// knowledge source. Powers free-text investigation matching inside triage; it is never
+/// exposed as a browsable catalogue.
+/// </summary>
+public interface IInvestigationPlaybookLibrary
+{
+    IReadOnlyList<InvestigationPlaybookDto> All { get; }
+
+    IReadOnlyList<string> GetSuggestedIssues(int limit = 5);
+
+    IReadOnlyList<InvestigationPlaybookDto> Search(string description, string? moduleName = null, int limit = 5);
+}
+
+public interface IInvestigationPlaybookLibraryInitializer
+{
+    int InitializeFromJson(string? filePath);
+
+    int InitializeFromPostgres(IReadOnlyList<KnowledgeArticle> articles);
+}
+
+public interface IInvestigationPlaybookSourceInitializer
+{
+    Task InitializeAsync(CancellationToken cancellationToken = default);
+}
+
+/// <summary>Configuration for the bundled investigation playbook library.</summary>
+public class PlaybookLibraryOptions
+{
+    public string Source { get; set; } = "Json";
+
+    public string? FilePath { get; set; }
 }

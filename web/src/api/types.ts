@@ -22,6 +22,7 @@ export interface OperationsTheme {
 }
 
 export interface OperationsDashboard {
+  investigationPlaybooks: number
   incidentsAnalysed: number
   modulesCovered: number
   recurringThemes: number
@@ -124,21 +125,15 @@ export interface P1CommandCenter {
   generatedAt: string
 }
 
-export interface KnowledgeModule {
+export interface InvestigationPlaybook {
   key: string
-  name: string
-  l1Checks: string[]
-  l2Checks: string[]
-  operationalLearnings: string[]
-  monitoringInformation: string[]
-  runbooks: string[]
-  validationProcesses: string[]
-  knownGaps: string[]
-}
-
-export interface KnowledgeHub {
-  modules: KnowledgeModule[]
-  generatedAt: string
+  title: string
+  kind: string
+  domain: string
+  escalationTeam: string
+  investigationFlow: string[]
+  commonOutcomes: string[]
+  technicalValidation: string[]
 }
 
 export interface ModuleOverview {
@@ -239,6 +234,34 @@ export interface OperationsTriageResult {
   relatedAutomationOpportunities: OperationsAutomationOpportunity[]
   technicalEvidence: OperationsTechnicalEvidence[]
   screenshots?: OperationsScreenshot[]
+  relatedPlaybooks: InvestigationPlaybook[]
+}
+
+export interface CopilotChatTurn {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+export interface CopilotChatSource {
+  reference: string
+  title: string
+  kind: string
+}
+
+export interface CopilotChatResponse {
+  reply: string
+  model: string
+  sources: CopilotChatSource[]
+  followUps: string[]
+}
+
+export interface CopilotChatStreamEvent {
+  type: 'metadata' | 'token' | 'done' | 'error'
+  text?: string
+  model?: string
+  sources?: CopilotChatSource[]
+  followUps?: string[]
+  error?: string
 }
 
 export interface ThemeQuery {

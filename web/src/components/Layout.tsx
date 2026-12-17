@@ -23,10 +23,10 @@ import CircleRoundedIcon from '@mui/icons-material/CircleRounded'
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined'
 import LogoutRoundedIcon from '@mui/icons-material/LogoutRounded'
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded'
+import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded'
 import type { SvgIconComponent } from '@mui/icons-material'
 import { tokens } from '../theme'
 import Stack from './Flex'
-import ResolutionNavigator from './ResolutionNavigator'
 
 const drawerWidth = 272
 
@@ -38,6 +38,7 @@ interface NavItem {
 
 const navItems: NavItem[] = [
   { to: '/dashboard', label: 'Dashboard', icon: DashboardOutlinedIcon },
+  { to: '/copilot', label: 'Copilot Chat', icon: AutoAwesomeRoundedIcon },
   { to: '/explorer', label: 'Incident Explorer', icon: ManageSearchOutlinedIcon },
   { to: '/operations', label: 'Operations Intelligence', icon: QueryStatsOutlinedIcon },
   { to: '/automation', label: 'Automation Discovery', icon: AutoAwesomeOutlinedIcon },
@@ -135,18 +136,12 @@ export function Layout({
   children,
   onLogout,
   onStartInvestigation,
-  investigationIssue,
-  investigationSession,
-  navigatorOpen,
-  onCloseNavigator,
+  hasUnsavedInvestigation,
 }: {
   children: ReactNode
   onLogout: () => Promise<void>
   onStartInvestigation: (issue?: string) => void
-  investigationIssue: string
-  investigationSession: number
-  navigatorOpen: boolean
-  onCloseNavigator: () => void
+  hasUnsavedInvestigation: boolean
 }) {
   const theme = useTheme()
   const isDesktop = useMediaQuery(theme.breakpoints.up('md'))
@@ -211,6 +206,36 @@ export function Layout({
 
             <Stack direction="row" spacing={{ xs: 0.5, md: 1 }} alignItems="center" sx={{ ml: 'auto', flexShrink: 0 }}>
               <Button
+                component={NavLink}
+                to="/copilot"
+                size="small"
+                variant="outlined"
+                aria-label="Open Copilot Chat"
+                title="Open Copilot Chat"
+                sx={{
+                  minWidth: { xs: 40, sm: 'auto' },
+                  height: 40,
+                  px: { xs: 1, sm: 1.5 },
+                  whiteSpace: 'nowrap',
+                  color: tokens.primary,
+                  borderColor: tokens.borderStrong,
+                  '&:hover': { borderColor: tokens.primary, bgcolor: alpha(tokens.primary, 0.06) },
+                }}
+              >
+                <AutoAwesomeRoundedIcon sx={{ display: { xs: 'block', sm: 'none' }, fontSize: 20 }} />
+                <Box
+                  component="span"
+                  sx={{
+                    display: { xs: 'none', sm: 'inline-flex' },
+                    alignItems: 'center',
+                    gap: 0.75,
+                  }}
+                >
+                  <AutoAwesomeRoundedIcon sx={{ fontSize: 18 }} />
+                  Ask Copilot
+                </Box>
+              </Button>
+              <Button
                 size="small"
                 variant="contained"
                 startIcon={<SearchRoundedIcon />}
@@ -226,6 +251,8 @@ export function Layout({
                 aria-label="Sign out"
                 startIcon={<LogoutRoundedIcon />}
                 onClick={() => {
+                  if (hasUnsavedInvestigation
+                    && !window.confirm('Signing out will discard the current in-memory investigation progress. Continue?')) return
                   void onLogout().catch((error: unknown) => {
                     setLogoutError(error instanceof Error ? error.message : 'Could not sign out. Please try again.')
                   })
@@ -253,12 +280,6 @@ export function Layout({
       <Snackbar open={Boolean(logoutError)} autoHideDuration={6000} onClose={() => setLogoutError('')}>
         <Alert severity="error" onClose={() => setLogoutError('')}>{logoutError}</Alert>
       </Snackbar>
-      <ResolutionNavigator
-        key={investigationSession}
-        open={navigatorOpen}
-        initialIssue={investigationIssue}
-        onClose={onCloseNavigator}
-      />
     </Box>
   )
 }
