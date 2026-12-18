@@ -125,6 +125,19 @@ Ollama must be running on the API host. Configure another local Ollama endpoint
 or model with `Copilot__Ollama__BaseUrl` and `Copilot__Ollama__Model`. Keep
 Ollama's API private; do not expose port 11434 to the public internet.
 
+KB references in completed Copilot answers are linked only after the authenticated
+API resolves the article number and version from the configured
+`Data:PlaybookSource`. JSON mode resolves against the configured JSON source;
+PostgreSQL mode resolves against `KnowledgeArticles`. An unversioned reference
+selects the highest numeric version (for example, `1.10` over `1.9`); the selected
+version is shown in the answer and article viewer. References that do not resolve
+remain unverified, with actions disabled. The Sources Checked cards
+represent KB playbooks retrieved for grounding; references mentioned only in the
+generated answer are shown separately. Copilot cards prioritize starting the
+matching guided playbook; **View Original KB** is a secondary, read-only source
+verification option. The handoff preserves the selected KB number and version,
+uses the existing playbook decision flow, and does not change the database schema.
+
 For hosted inference, the API can use Groq's OpenAI-compatible chat-completions
 endpoint. Set the provider and store the API key only in the API's user-secrets
 store or deployment secret manager:
@@ -181,8 +194,9 @@ approved file and set `Data__PlaybookSourceFilePath` and, when needed,
 To load articles from PostgreSQL, set `Database__Provider=Postgres`,
 `Data__PlaybookSource=Postgres`, and provide `ConnectionStrings__Postgres`
 through the host's secret/configuration manager. The API loads the PostgreSQL
-articles asynchronously in `SourceOrder` before accepting requests; if that
-load fails, it logs a warning and falls back to the configured JSON file.
+articles asynchronously in `SourceOrder` before accepting requests. If the
+configured source is unavailable or invalid, startup fails instead of silently
+substituting data from another source.
 
 This local account is suitable for a trusted internal MVP. It is one shared
 account (not separate user provisioning, roles, password reset, or audit trail).
@@ -206,8 +220,10 @@ Neither option requires Azure.
 | GET | `/api/insights` | Executive insights & automation roadmap |
 | POST | `/api/copilot/ask` | Authenticated local AI Copilot grounded in incident analytics and KB playbooks |
 | POST | `/api/operations/triage` | Issue summary, five-phase investigation playbook, historical outcomes, resolution categories, and escalation owner |
+| GET | `/api/knowledge/articles/{number}?version={version}` | Authenticated KB article details; omitted version selects the highest numeric version |
+| POST | `/api/knowledge/articles/{number}/investigation?version={version}` | Start the exact article's existing guided investigation |
 
-Triage returns concise playbook actions rather than KB article content. The Resolution Navigator opens as a dedicated full-page workspace from the global header, Dashboard Quick Actions, or module detail. The current triage response does not expose a KB article number or version. Investigation decisions remain in browser memory only; they are not persisted to the server and are lost on refresh, tab close, or sign-out.
+Triage returns concise playbook actions rather than KB article content. The Resolution Navigator opens as a dedicated full-page workspace from the global header, Dashboard Quick Actions, module detail, or a KB article recommendation. Investigation decisions remain in browser memory only; they are not persisted to the server and are lost on refresh, tab close, or sign-out.
 
 Nine available KB PDFs have been transformed into symptom-led decision playbooks. The Navigator does not render their article text; it presents issue symptoms, exact validation decisions, pass/fail next actions, expected outcomes, and escalation conditions. SQL and supporting API/role-validation evidence remain collapsed under **View Technical Checks**. Database guidance adapted from KB0102527 is attached to relevant account, access, site/location, migration, and DCIM scenarios. These are references for authorized Database team members only: the application does not execute SQL, and examples use placeholders. Follow approved read-only procedures and share only sanitized findings. Optional screenshots are shown in a separate collapsed **View Example(s)** panel when a playbook includes screenshot references. The current nine PDFs contain no embedded screenshots, so no screenshot panel appears for them. For future KBs, add approved screenshot files under `web/public/kb-screenshots` and set the matching playbook's `Screenshots` references to their `/kb-screenshots/...` paths.
 

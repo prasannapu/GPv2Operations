@@ -62,8 +62,7 @@ export default function LoginPage({ onLogin }: { onLogin: (user: AuthenticatedUs
       providerSessionEstablished = true
       const user = await authApi.exchangeSupabaseSession(data.session.access_token)
       onLogin(user)
-      const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname
-      navigate(from?.startsWith('/') && from !== '/login' ? from : '/dashboard', { replace: true })
+      navigate('/copilot', { replace: true })
     } catch (loginError) {
       let cleanupSucceeded = true
       if (providerSessionEstablished) {

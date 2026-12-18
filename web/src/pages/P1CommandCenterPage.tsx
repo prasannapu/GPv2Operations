@@ -57,7 +57,7 @@ export default function P1CommandCenterPage() {
       />
 
       <Alert severity="warning" icon={<CrisisAlertOutlinedIcon />} sx={{ mb: 2.5 }}>
-        Preparation reference only — readiness data is not live incident status.
+        Preparation reference only — readiness is based on curated module guidance, not live incident status. Historical themes appear only when incident records are available.
       </Alert>
 
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(2, minmax(0, 1fr))' }, gap: 1.75, mb: 3 }}>
@@ -103,7 +103,9 @@ export default function P1CommandCenterPage() {
                 <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                   <Box sx={{ minWidth: 0 }}>
                     <Typography sx={{ fontWeight: 750 }}>{item.name}</Typography>
-                    <Typography variant="caption" sx={{ color: 'text.secondary' }}>{item.escalationTeam}</Typography>
+                    <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                      {item.escalationTeam || 'Escalation owner not documented'} · {item.incidentCount} historical incidents
+                    </Typography>
                   </Box>
                   <Chip size="small" label={`${Math.round(item.p1Readiness)}%`} color={item.p1Readiness >= 75 ? 'success' : 'warning'} />
                 </Stack>

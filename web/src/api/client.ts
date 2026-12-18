@@ -3,6 +3,7 @@ import type {
   CopilotChatResponse,
   CopilotChatStreamEvent,
   CopilotChatTurn,
+  KnowledgeArticleDetails,
   OperationsDashboard,
   OperationsIntelligence,
   OperationsModuleCard,
@@ -130,6 +131,16 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ description, moduleKey }),
     }),
+  getKnowledgeArticle: (number: string, version?: string, signal?: AbortSignal) =>
+    request<KnowledgeArticleDetails>(
+      `/api/knowledge/articles/${encodeURIComponent(number)}${buildQuery({ version })}`,
+      { signal },
+    ),
+  startKnowledgeInvestigation: (number: string, version: string) =>
+    request<OperationsTriageResult>(
+      `/api/knowledge/articles/${encodeURIComponent(number)}/investigation${buildQuery({ version })}`,
+      { method: 'POST' },
+    ),
   askCopilot: (message: string, history: CopilotChatTurn[]) =>
     request<CopilotChatResponse>('/api/copilot/ask', {
       method: 'POST',

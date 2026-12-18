@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import Alert from '@mui/material/Alert'
 import Accordion from '@mui/material/Accordion'
 import AccordionDetails from '@mui/material/AccordionDetails'
@@ -43,7 +43,7 @@ interface InvestigationWorkspaceProps {
   session: InvestigationSession
   setSession: Dispatch<SetStateAction<InvestigationSession>>
   onStartNew: () => void
-  onBackToDashboard: () => void
+  onBackToCopilot: () => void
 }
 
 const EMPTY_INVESTIGATION_PATH: OperationsTriageResult['investigationPath'] = []
@@ -52,10 +52,15 @@ export default function InvestigationWorkspace({
   session,
   setSession,
   onStartNew,
-  onBackToDashboard,
+  onBackToCopilot,
 }: InvestigationWorkspaceProps) {
   const { playbookId = 'new' } = useParams()
+  const location = useLocation()
   const navigate = useNavigate()
+  const handoff = (location.state as {
+    knowledgeArticle?: { number?: string; version?: string; title?: string }
+  } | null)?.knowledgeArticle
+  const hasKnowledgeHandoff = Boolean(handoff?.number && handoff.version)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [suggestions, setSuggestions] = useState<string[]>([])
@@ -93,6 +98,29 @@ export default function InvestigationWorkspace({
     )
     return () => { active = false }
   }, [])
+
+  useEffect(() => {
+    if (!handoff?.number || !handoff.version) return
+
+    let active = true
+    void api.startKnowledgeInvestigation(handoff.number, handoff.version).then(
+      (investigation) => {
+        if (!active) return
+        setSession((current) => ({ ...current, result: investigation }))
+        const id = investigation.relatedPlaybooks[0]?.key || investigation.moduleKey || 'custom'
+        navigate(`/investigation/${encodeURIComponent(id)}`, { replace: true, state: null })
+      },
+      (requestError: unknown) => {
+        if (!active) return
+        setError(requestError instanceof Error
+          ? requestError.message
+          : 'Could not load the selected KB investigation.')
+      },
+    ).finally(() => {
+      if (active) setLoading(false)
+    })
+    return () => { active = false }
+  }, [handoff, navigate, setSession])
 
   useEffect(() => {
     if (!result) return
@@ -215,8 +243,8 @@ export default function InvestigationWorkspace({
       >
         <Box sx={{ maxWidth: 1680, mx: 'auto' }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, minWidth: 0 }}>
-            <Tooltip title="Back to dashboard">
-              <IconButton aria-label="Back to Dashboard" onClick={onBackToDashboard} edge="start">
+            <Tooltip title="Back to Copilot">
+              <IconButton aria-label="Back to Copilot" onClick={onBackToCopilot} edge="start">
                 <ArrowBackRoundedIcon />
               </IconButton>
             </Tooltip>
@@ -258,7 +286,7 @@ export default function InvestigationWorkspace({
           <StartInvestigationPanel
             issue={session.issue}
             suggestions={suggestions}
-            loading={loading}
+            loading={loading || (hasKnowledgeHandoff && !result && !error)}
             error={error}
             missingSession={playbookId !== 'new'}
             onIssueChange={(issue) => setSession((current) => ({ ...current, issue }))}

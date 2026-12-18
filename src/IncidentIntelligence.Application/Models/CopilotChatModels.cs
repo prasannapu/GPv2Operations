@@ -23,7 +23,12 @@ public sealed record CopilotChatTurn
 }
 
 /// <summary>A knowledge or analytics source used to ground a Copilot response.</summary>
-public sealed record CopilotChatSource(string Reference, string Title, string Kind);
+public sealed record CopilotChatSource(
+    string Reference,
+    string Title,
+    string Kind,
+    string? ArticleNumber = null,
+    string? ArticleVersion = null);
 
 /// <summary>Grounded Copilot response with suggested next questions.</summary>
 public sealed record CopilotChatResponse(

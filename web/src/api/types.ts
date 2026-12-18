@@ -246,6 +246,22 @@ export interface CopilotChatSource {
   reference: string
   title: string
   kind: string
+  articleNumber?: string | null
+  articleVersion?: string | null
+}
+
+export interface KnowledgeArticleDetails {
+  number: string
+  version: string
+  title: string
+  workflowStatus: string
+  category: string
+  author: string
+  lastUpdated: string
+  content: string
+  hasGuidedInvestigation: boolean
+  guidedInvestigationTitle: string | null
+  guidedInvestigationUnavailableReason: string | null
 }
 
 export interface CopilotChatResponse {

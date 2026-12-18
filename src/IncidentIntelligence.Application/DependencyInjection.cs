@@ -38,6 +38,7 @@ public static class DependencyInjection
         services.AddScoped<IInsightPipelineService, InsightPipelineService>();
         services.AddScoped<IDatasetService, DatasetService>();
         services.AddScoped<IOperationsIntelligenceService, OperationsIntelligenceService>();
+        services.AddScoped<IKnowledgeArticleService, KnowledgeArticleService>();
         return services;
     }
 }

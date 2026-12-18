@@ -250,7 +250,6 @@ public sealed class OperationsIntelligenceService : IOperationsIntelligenceServi
     {
         var snapshot = await BuildSnapshotAsync(cancellationToken);
         var modules = snapshot.Modules
-            .Where(item => item.IncidentCount > 0)
             .Where(item => string.IsNullOrWhiteSpace(module)
                 || string.Equals(item.Module.Key, module, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(item.Module.Name, module, StringComparison.OrdinalIgnoreCase))
@@ -320,10 +319,23 @@ public sealed class OperationsIntelligenceService : IOperationsIntelligenceServi
         }).ToArray();
     }
 
-    public async Task<OperationsTriageDto> TriageAsync(
+    public Task<OperationsTriageDto> TriageAsync(
         string description,
         string? moduleKey = null,
         CancellationToken cancellationToken = default)
+        => TriageCoreAsync(description, moduleKey, null, cancellationToken);
+
+    public Task<OperationsTriageDto> TriageWithPlaybookAsync(
+        string description,
+        string playbookKey,
+        CancellationToken cancellationToken = default)
+        => TriageCoreAsync(description, null, playbookKey, cancellationToken);
+
+    private async Task<OperationsTriageDto> TriageCoreAsync(
+        string description,
+        string? moduleKey,
+        string? selectedPlaybookKey,
+        CancellationToken cancellationToken)
     {
         var snapshot = await BuildSnapshotAsync(cancellationToken);
         var supportKnowledge = await _supportKnowledgeRepository.GetAllAsync(cancellationToken);
@@ -431,7 +443,12 @@ public sealed class OperationsIntelligenceService : IOperationsIntelligenceServi
                         ?? FindKnowledgeIssueType(relevantKnowledge, lower)
                         ?? $"{best.Module.Module.Name} issue";
         // Prefer the team named by the matched article; it owns this specific KB flow.
-        var relatedPlaybooks = _playbooks.Search(description, best.Module.Module.Name, 1);
+        var selectedPlaybook = selectedPlaybookKey is null
+            ? null
+            : _playbooks.FindGuidedPlaybook(selectedPlaybookKey);
+        var relatedPlaybooks = selectedPlaybook is not null
+            ? new[] { selectedPlaybook }
+            : _playbooks.Search(description, best.Module.Module.Name, 1);
         var escalationTeam = relatedPlaybooks.FirstOrDefault()?.EscalationTeam
             ?? playbook?.EscalationTeam
             ?? (isMigrationApprovalSync

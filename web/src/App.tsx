@@ -18,10 +18,12 @@ import PasswordSetupPage from './pages/PasswordSetupPage'
 import ForgotPasswordPage from './pages/ForgotPasswordPage'
 import InvestigationWorkspace from './pages/InvestigationWorkspace'
 import CopilotChatPage from './pages/CopilotChatPage'
+import KnowledgeArticlePage from './pages/KnowledgeArticlePage'
 import { ApiError, authApi, type AuthenticatedUser } from './api/client'
 import { supabase } from './auth/supabaseClient'
 import { createInvestigationSession, hasInvestigationProgress } from './investigation/session'
 import type { InvestigationSession } from './investigation/session'
+import type { KnowledgeArticleDetails } from './api/types'
 
 function AuthenticatedApp({ onLogout }: { onLogout: () => Promise<void> }) {
   const navigate = useNavigate()
@@ -34,6 +36,22 @@ function AuthenticatedApp({ onLogout }: { onLogout: () => Promise<void> }) {
     navigate('/investigation/new')
   }
 
+  function startKnowledgeInvestigation(article: KnowledgeArticleDetails) {
+    if (hasInvestigationProgress(investigationSession)
+      && !window.confirm('Starting a new investigation will replace the current in-memory progress. Continue?')) return
+    const investigationTitle = article.guidedInvestigationTitle || article.title
+    setInvestigationSession(createInvestigationSession(investigationTitle))
+    navigate('/investigation/new', {
+      state: {
+        knowledgeArticle: {
+          number: article.number,
+          version: article.version,
+          title: investigationTitle,
+        },
+      },
+    })
+  }
+
   return (
     <Routes>
       <Route
@@ -43,7 +61,7 @@ function AuthenticatedApp({ onLogout }: { onLogout: () => Promise<void> }) {
             session={investigationSession}
             setSession={setInvestigationSession}
             onStartNew={() => startInvestigation()}
-            onBackToDashboard={() => navigate('/dashboard')}
+            onBackToCopilot={() => navigate('/copilot')}
           />
         )}
       />
@@ -56,20 +74,27 @@ function AuthenticatedApp({ onLogout }: { onLogout: () => Promise<void> }) {
             hasUnsavedInvestigation={hasInvestigationProgress(investigationSession)}
           >
             <Routes>
-              <Route path="/" element={<Navigate to="/dashboard" replace />} />
+              <Route path="/" element={<Navigate to="/copilot" replace />} />
               <Route path="/dashboard" element={<DashboardPage onStartInvestigation={startInvestigation} />} />
-              <Route path="/copilot" element={<CopilotChatPage />} />
+              <Route
+                path="/copilot"
+                element={<CopilotChatPage onStartInvestigation={startKnowledgeInvestigation} />}
+              />
+              <Route
+                path="/knowledge/articles/:number"
+                element={<KnowledgeArticlePage />}
+              />
               <Route path="/explorer" element={<ExplorerPage />} />
-              <Route path="/triage" element={<Navigate to="/dashboard" replace />} />
-              <Route path="/threadline" element={<Navigate to="/dashboard" replace />} />
+              <Route path="/triage" element={<Navigate to="/copilot" replace />} />
+              <Route path="/threadline" element={<Navigate to="/copilot" replace />} />
               <Route path="/operations" element={<OperationsIntelligencePage />} />
               <Route path="/automation" element={<AutomationPage />} />
               <Route path="/p1" element={<P1CommandCenterPage />} />
-              <Route path="/playbooks" element={<Navigate to="/dashboard" replace />} />
-              <Route path="/knowledge" element={<Navigate to="/dashboard" replace />} />
-              <Route path="/knowledge-hub" element={<Navigate to="/dashboard" replace />} />
+              <Route path="/playbooks" element={<Navigate to="/copilot" replace />} />
+              <Route path="/knowledge" element={<Navigate to="/copilot" replace />} />
+              <Route path="/knowledge-hub" element={<Navigate to="/copilot" replace />} />
               <Route path="/modules/:moduleKey" element={<ModuleDetailPage onStartInvestigation={startInvestigation} />} />
-              <Route path="*" element={<Navigate to="/dashboard" replace />} />
+              <Route path="*" element={<Navigate to="/copilot" replace />} />
             </Routes>
           </Layout>
         )}
@@ -178,7 +203,7 @@ export default function App() {
       <Route
         path="/login"
         element={user && !(location.state as { passwordSetupSuccess?: boolean } | null)?.passwordSetupSuccess
-          ? <Navigate to="/dashboard" replace />
+          ? <Navigate to="/copilot" replace />
           : <LoginPage onLogin={(authenticatedUser) => {
           setUser(authenticatedUser)
           setStatus('authenticated')

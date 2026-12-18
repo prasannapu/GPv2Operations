@@ -14,3 +14,22 @@ public sealed record InvestigationPlaybookDto(
     IReadOnlyList<string> InvestigationFlow,
     IReadOnlyList<string> CommonOutcomes,
     IReadOnlyList<string> TechnicalValidation);
+
+/// <summary>Read-only knowledge article details and guided-investigation availability.</summary>
+public sealed record KnowledgeArticleDetailsDto(
+    string Number,
+    string Version,
+    string Title,
+    string WorkflowStatus,
+    string Category,
+    string Author,
+    string LastUpdated,
+    string Content,
+    bool HasGuidedInvestigation,
+    string? GuidedInvestigationTitle,
+    string? GuidedInvestigationUnavailableReason);
+
+/// <summary>Resolved article details and the exact playbook key, when actionable.</summary>
+public sealed record KnowledgeArticleLookup(
+    KnowledgeArticleDetailsDto Article,
+    string? PlaybookKey);

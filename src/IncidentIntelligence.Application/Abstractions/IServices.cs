@@ -66,6 +66,10 @@ public interface IOperationsIntelligenceService
     Task<P1CommandCenterDto> GetP1CommandCenterAsync(string? module, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<OperationsQuickSelectDto>> GetTriageQuickSelectAsync(CancellationToken cancellationToken = default);
     Task<OperationsTriageDto> TriageAsync(string description, string? moduleKey = null, CancellationToken cancellationToken = default);
+    Task<OperationsTriageDto> TriageWithPlaybookAsync(
+        string description,
+        string playbookKey,
+        CancellationToken cancellationToken = default);
 }
 
 public interface ICopilotService
@@ -119,9 +123,21 @@ public interface IInvestigationPlaybookLibrary
 {
     IReadOnlyList<InvestigationPlaybookDto> All { get; }
 
+    IReadOnlyList<KnowledgeArticle> GetArticlesByNumber(string number);
+
     IReadOnlyList<string> GetSuggestedIssues(int limit = 5);
 
     IReadOnlyList<InvestigationPlaybookDto> Search(string description, string? moduleName = null, int limit = 5);
+
+    InvestigationPlaybookDto? FindGuidedPlaybook(string key);
+}
+
+public interface IKnowledgeArticleService
+{
+    Task<KnowledgeArticleLookup?> GetByReferenceAsync(
+        string number,
+        string? version,
+        CancellationToken cancellationToken = default);
 }
 
 public interface IInvestigationPlaybookLibraryInitializer

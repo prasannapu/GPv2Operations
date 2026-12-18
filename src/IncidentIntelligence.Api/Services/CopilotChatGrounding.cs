@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using IncidentIntelligence.Application.Models;
 
 namespace IncidentIntelligence.Api.Services;
@@ -7,6 +8,9 @@ internal static class CopilotChatGrounding
 {
     private const int MaxHistoryTurns = 6;
     private const int MaxContextCharacters = 2600;
+    private static readonly Regex KnowledgeArticleNumber = new(
+        @"^KB\d{7}$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     public static IReadOnlyList<CopilotChatMessage> BuildMessages(
         CopilotChatRequest request,
@@ -30,10 +34,16 @@ internal static class CopilotChatGrounding
         string analyticsContext)
     {
         var sources = matchedPlaybooks
-            .Select(playbook => new CopilotChatSource(
-                FormatKbReference(playbook.Key),
-                playbook.Title,
-                "Knowledge base"))
+            .Select(playbook =>
+            {
+                var (number, version) = ParsePlaybookKey(playbook.Key);
+                return new CopilotChatSource(
+                    FormatKbReference(playbook.Key),
+                    playbook.Title,
+                    "Knowledge base",
+                    number,
+                    version);
+            })
             .ToList();
         if (!string.IsNullOrWhiteSpace(analyticsContext))
             sources.Add(new CopilotChatSource("Aggregated incident analysis", "Incident intelligence", "Analytics"));
@@ -115,6 +125,16 @@ internal static class CopilotChatGrounding
         return separator > 0
             ? $"{key[..separator]} v{key[(separator + 1)..]}"
             : key;
+    }
+
+    private static (string? Number, string? Version) ParsePlaybookKey(string key)
+    {
+        var separator = key.LastIndexOf('-');
+        var number = separator > 0 ? key[..separator] : key;
+        if (!KnowledgeArticleNumber.IsMatch(number))
+            return (null, null);
+
+        return (number, separator > 0 ? key[(separator + 1)..] : null);
     }
 
     public static string Truncate(string value, int maxLength)

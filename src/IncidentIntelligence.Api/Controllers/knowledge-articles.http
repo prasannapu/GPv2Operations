@@ -1,0 +1,17 @@
+@baseUrl = http://localhost:5000
+@kbNumber = KB0102185
+@kbVersion = 1.0
+@antiforgeryToken = replace-with-antiforgery-token
+
+### Get a specific article version
+GET {{baseUrl}}/api/knowledge/articles/{{kbNumber}}?version={{kbVersion}}
+
+### Get the highest numeric article version
+GET {{baseUrl}}/api/knowledge/articles/{{kbNumber}}
+
+### Start the exact article's guided investigation
+POST {{baseUrl}}/api/knowledge/articles/{{kbNumber}}/investigation?version={{kbVersion}}
+X-XSRF-TOKEN: {{antiforgeryToken}}
+
+### Unknown article/version returns 404
+GET {{baseUrl}}/api/knowledge/articles/KB9999999?version=1.0

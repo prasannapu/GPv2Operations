@@ -35,9 +35,32 @@ public sealed class InvestigationPlaybookLibrary :
     };
 
     private IReadOnlyList<PlaybookEntry> _playbooks = Array.Empty<PlaybookEntry>();
+    private IReadOnlyList<ArticleRecord> _articles = Array.Empty<ArticleRecord>();
 
     public IReadOnlyList<InvestigationPlaybookDto> All
         => GetSnapshot().Select(entry => entry.Playbook).ToArray();
+
+    public IReadOnlyList<KnowledgeArticle> GetArticlesByNumber(string number)
+    {
+        _ = GetSnapshot();
+        var records = Volatile.Read(ref _articles);
+        return records
+            .Select((record, sourceOrder) => new { Record = record, SourceOrder = sourceOrder })
+            .Where(item => string.Equals(item.Record.Number, number, StringComparison.OrdinalIgnoreCase))
+            .Select(item => new KnowledgeArticle
+            {
+                SourceOrder = item.SourceOrder,
+                Number = item.Record.Number,
+                Version = item.Record.Version,
+                ShortDescription = item.Record.ShortDescription,
+                Author = item.Record.Author,
+                Category = item.Record.Category,
+                Workflow = item.Record.Workflow,
+                UpdatedRaw = item.Record.Updated,
+                ArticleBody = item.Record.ArticleBody
+            })
+            .ToArray();
+    }
 
     public IReadOnlyList<string> GetSuggestedIssues(int limit = 5)
         => GetSnapshot()
@@ -94,6 +117,14 @@ public sealed class InvestigationPlaybookLibrary :
             .ToArray();
     }
 
+    public InvestigationPlaybookDto? FindGuidedPlaybook(string key)
+        => GetSnapshot()
+            .Where(entry => string.Equals(entry.Playbook.Key, key, StringComparison.OrdinalIgnoreCase)
+                            && entry.ActionableStepCount >= 2
+                            && entry.Playbook.InvestigationFlow.Count >= 2)
+            .Select(entry => entry.Playbook)
+            .FirstOrDefault();
+
     private IReadOnlyList<PlaybookEntry> GetSnapshot()
     {
         var playbooks = Volatile.Read(ref _playbooks);
@@ -144,12 +175,14 @@ public sealed class InvestigationPlaybookLibrary :
 
     private int Publish(IReadOnlyList<ArticleRecord> records)
     {
-        var playbooks = Build(records);
+        var sourceArticles = records.ToArray();
+        var playbooks = Build(sourceArticles);
         if (playbooks.Count == 0)
         {
             throw new InvalidDataException("The selected playbook source contains no usable articles.");
         }
 
+        Volatile.Write(ref _articles, sourceArticles);
         Volatile.Write(ref _playbooks, playbooks);
         return playbooks.Count;
     }
@@ -405,24 +438,6 @@ public sealed class InvestigationPlaybookLibrary :
             ];
         }
 
-        if (ContainsAny(title, "unable to login", "cannot login", "unable to log in", "cannot log in")
-            && ContainsAny(articleBody, "SSL inspection")
-            && ContainsAny(articleBody, "MFA", "mobile phone"))
-        {
-            return
-            [
-                WorkflowStep("Confirm Login Scope", "L1 — Identify the affected user or users, account/site, and time of failure. Confirm whether the user is stuck on the loading spinner or MFA. Record the exact error and, if present, the HTTP status and authentication endpoint that returned it."),
-                WorkflowStep("Check Browser Troubleshooting", "L1 — Check whether the user cleared browser cache and cookies, closed and reopened the browser, opened GPv2 in an Incognito/InPrivate session, and retried login. Record which actions were already completed and their results; do not repeat completed steps without a reason."),
-                WorkflowStep("Verify MFA Mobile Number", "L1 — Have the authorized User Management or Identity owner confirm that the affected user's registered mobile number is accurate and current. Correct an outdated number through the approved identity-management process, then ask the user to retry login."),
-                WorkflowStep("Investigate HTTP 400 Responses", "L2 — If access-code, password, or email validation requests return HTTP 400, work with the customer's IT team to determine whether outbound HTTPS traffic to GPv2 authentication services is being intercepted or modified by SSL inspection or web filtering. The KB identifies this as a cause of failed authentication requests."),
-                WorkflowStep("Exclude GPv2 URLs from SSL Inspection", "L2 — Ask the customer's IT team to exclude each of these documented base URLs from SSL inspection and web filtering: https://asc-prd-gapi-gateway-service.prd-api.digitalrealty.com\nhttps://api.interxion.com\nhttps://login.digitalrealty.com\nhttps://dc.services.visualstudio.com\nhttps://globalportal.digitalrealty.com\nhttps://gpx.digitalrealty.com"),
-                WorkflowStep("Retest GPv2 Login", "L1/L2 — After the mobile number is confirmed or the URL exclusions are applied, open a new Incognito/InPrivate session, attempt GPv2 login, complete MFA, and confirm the portal loads successfully. Record which change restored access."),
-                WorkflowStep("Escalate to Technical Application Team", "L2 — If the issue remains, include the affected scope, timestamp, exact error and HTTP response, failing authentication endpoint, browser-test results, MFA mobile-number verification result, and the customer's SSL-inspection and URL-exclusion status.")
-            ];
-        }
-
-        static string WorkflowStep(string title, string instruction) => $"{title}\n{instruction}";
-
         return ExtractActionableInstructions(articleBody);
     }
 
@@ -474,17 +489,6 @@ public sealed class InvestigationPlaybookLibrary :
 
     private static IReadOnlyList<string> BuildTechnicalValidation(string text)
     {
-        if (ContainsAny(text, "unable to login", "cannot login", "unable to log in", "cannot log in")
-            && ContainsAny(text, "SSL inspection")
-            && ContainsAny(text, "MFA", "mobile phone"))
-        {
-            return
-            [
-                "SSL inspection is performed by firewalls or proxy devices that decrypt, inspect, and re-encrypt HTTPS traffic. If authentication traffic is inspected or modified, GPv2 login validation requests may fail with HTTP 400 responses.",
-                "The source KB references an Identity Service database screenshot and a GUM database account-selection note, but it does not provide a complete query or database-change procedure. Use the approved identity-management process and involve the owning team for any database-level validation or correction."
-            ];
-        }
-
         // Keep the technical instructions authored in this KB. Synthesizing a
         // generic check from a keyword (for example, any mention of "API") made
         // unrelated articles display identical technical guidance.
