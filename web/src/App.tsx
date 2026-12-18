@@ -41,29 +41,27 @@ function AuthenticatedApp({ onLogout }: { onLogout: () => Promise<void> }) {
       && !window.confirm('Starting a new investigation will replace the current in-memory progress. Continue?')) return
     const investigationTitle = article.guidedInvestigationTitle || article.title
     setInvestigationSession(createInvestigationSession(investigationTitle))
-    navigate('/investigation/new', {
-      state: {
-        knowledgeArticle: {
-          number: article.number,
-          version: article.version,
-          title: investigationTitle,
-        },
-      },
-    })
+    navigate(`/investigation/kb/${encodeURIComponent(article.number)}/${encodeURIComponent(article.version)}`)
   }
+
+  const investigationWorkspace = (
+    <InvestigationWorkspace
+      session={investigationSession}
+      setSession={setInvestigationSession}
+      onStartNew={() => startInvestigation()}
+      onBackToCopilot={() => navigate('/copilot')}
+    />
+  )
 
   return (
     <Routes>
       <Route
+        path="/investigation/kb/:number/:version"
+        element={investigationWorkspace}
+      />
+      <Route
         path="/investigation/:playbookId"
-        element={(
-          <InvestigationWorkspace
-            session={investigationSession}
-            setSession={setInvestigationSession}
-            onStartNew={() => startInvestigation()}
-            onBackToCopilot={() => navigate('/copilot')}
-          />
-        )}
+        element={investigationWorkspace}
       />
       <Route
         path="*"

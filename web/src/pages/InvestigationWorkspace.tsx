@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from 'react'
-import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import Alert from '@mui/material/Alert'
 import Accordion from '@mui/material/Accordion'
 import AccordionDetails from '@mui/material/AccordionDetails'
@@ -54,13 +54,9 @@ export default function InvestigationWorkspace({
   onStartNew,
   onBackToCopilot,
 }: InvestigationWorkspaceProps) {
-  const { playbookId = 'new' } = useParams()
-  const location = useLocation()
+  const { playbookId = 'new', number: knowledgeNumber, version: knowledgeVersion } = useParams()
   const navigate = useNavigate()
-  const handoff = (location.state as {
-    knowledgeArticle?: { number?: string; version?: string; title?: string }
-  } | null)?.knowledgeArticle
-  const hasKnowledgeHandoff = Boolean(handoff?.number && handoff.version)
+  const hasKnowledgeHandoff = Boolean(knowledgeNumber && knowledgeVersion)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [suggestions, setSuggestions] = useState<string[]>([])
@@ -100,15 +96,21 @@ export default function InvestigationWorkspace({
   }, [])
 
   useEffect(() => {
-    if (!handoff?.number || !handoff.version) return
+    if (!knowledgeNumber || !knowledgeVersion) return
 
     let active = true
-    void api.startKnowledgeInvestigation(handoff.number, handoff.version).then(
+    const controller = new AbortController()
+    void api.startKnowledgeInvestigation(knowledgeNumber, knowledgeVersion, controller.signal).then(
       (investigation) => {
         if (!active) return
-        setSession((current) => ({ ...current, result: investigation }))
-        const id = investigation.relatedPlaybooks[0]?.key || investigation.moduleKey || 'custom'
-        navigate(`/investigation/${encodeURIComponent(id)}`, { replace: true, state: null })
+        setSession((current) => ({
+          ...current,
+          result: investigation,
+          stepOutcomes: {},
+          activeStepIndex: 0,
+          visitedThrough: 0,
+          lastDecision: null,
+        }))
       },
       (requestError: unknown) => {
         if (!active) return
@@ -119,8 +121,11 @@ export default function InvestigationWorkspace({
     ).finally(() => {
       if (active) setLoading(false)
     })
-    return () => { active = false }
-  }, [handoff, navigate, setSession])
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [knowledgeNumber, knowledgeVersion, setSession])
 
   useEffect(() => {
     if (!result) return
@@ -258,7 +263,9 @@ export default function InvestigationWorkspace({
               <Typography variant="caption" color="text.secondary" noWrap>
                 {matchedPlaybook?.title
                   ? `Related playbook: ${matchedPlaybook.title} · ${formatKbReference(matchedPlaybook.key)}`
-                  : 'No related KB playbook was returned for this investigation.'}
+                  : hasKnowledgeHandoff
+                    ? `Selected KB: ${knowledgeNumber} · Version ${knowledgeVersion}`
+                    : 'No related KB playbook was returned for this investigation.'}
               </Typography>
             </Box>
             {result && (
@@ -288,7 +295,7 @@ export default function InvestigationWorkspace({
             suggestions={suggestions}
             loading={loading || (hasKnowledgeHandoff && !result && !error)}
             error={error}
-            missingSession={playbookId !== 'new'}
+            missingSession={playbookId !== 'new' && !hasKnowledgeHandoff}
             onIssueChange={(issue) => setSession((current) => ({ ...current, issue }))}
             onSubmit={(event) => void investigate(event)}
             onStartNew={onStartNew}

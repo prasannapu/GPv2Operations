@@ -136,10 +136,10 @@ export const api = {
       `/api/knowledge/articles/${encodeURIComponent(number)}${buildQuery({ version })}`,
       { signal },
     ),
-  startKnowledgeInvestigation: (number: string, version: string) =>
+  startKnowledgeInvestigation: (number: string, version: string, signal?: AbortSignal) =>
     request<OperationsTriageResult>(
       `/api/knowledge/articles/${encodeURIComponent(number)}/investigation${buildQuery({ version })}`,
-      { method: 'POST' },
+      { method: 'POST', signal },
     ),
   askCopilot: (message: string, history: CopilotChatTurn[]) =>
     request<CopilotChatResponse>('/api/copilot/ask', {
