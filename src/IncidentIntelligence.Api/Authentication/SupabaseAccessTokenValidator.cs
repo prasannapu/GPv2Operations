@@ -61,19 +61,21 @@ public sealed class SupabaseAccessTokenValidator(
         return new SupabaseAuthenticatedUser(user.Id, user.Email);
     }
 
-    private static Uri CreateUserEndpoint(string? configuredUrl)
+    internal static Uri CreateUserEndpoint(string? configuredUrl)
     {
         if (string.IsNullOrWhiteSpace(configuredUrl)
             || !Uri.TryCreate(configuredUrl.Trim(), UriKind.Absolute, out var configuredUri)
             || (configuredUri.Scheme != Uri.UriSchemeHttps && !configuredUri.IsLoopback))
-            throw new InvalidOperationException("Supabase authentication is not configured.");
+            throw new InvalidOperationException(
+                "Supabase:Url must be an HTTPS project base URL (loopback HTTP is allowed for development).");
 
         var path = configuredUri.AbsolutePath.TrimEnd('/');
         if (path.Equals("/rest/v1", StringComparison.OrdinalIgnoreCase))
             path = string.Empty;
         if (!string.IsNullOrEmpty(path) || !string.IsNullOrEmpty(configuredUri.Query)
             || !string.IsNullOrEmpty(configuredUri.Fragment))
-            throw new InvalidOperationException("Supabase:Url must be the project base URL.");
+            throw new InvalidOperationException(
+                "Supabase:Url must be the project base URL without a path, query, or fragment.");
 
         var baseUri = new UriBuilder(configuredUri) { Path = "/" }.Uri;
         return new Uri(baseUri, "auth/v1/user");

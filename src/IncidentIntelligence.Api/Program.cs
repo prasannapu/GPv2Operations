@@ -31,16 +31,48 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
     options.KnownProxies.Clear();
 });
 
-var username = builder.Configuration["Authentication:Username"]?.Trim();
-var password = builder.Configuration["Authentication:Password"];
-if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password) || password.Length < 12)
+var configuredAuthenticationMode = builder.Configuration["Authentication:Mode"];
+var authenticationMode = string.IsNullOrWhiteSpace(configuredAuthenticationMode)
+    ? AuthenticationMode.Local
+    : configuredAuthenticationMode.Trim().ToUpperInvariant() switch
+    {
+        "LOCAL" => AuthenticationMode.Local,
+        "SUPABASE" => AuthenticationMode.Supabase,
+        _ => throw new InvalidOperationException(
+            "Authentication:Mode must be either 'Local' or 'Supabase'.")
+    };
+
+builder.Services.AddSingleton(new AuthenticationModeOptions(authenticationMode));
+
+if (authenticationMode == AuthenticationMode.Local)
 {
-    throw new InvalidOperationException(
-        "Configure Authentication:Username and Authentication:Password (at least 12 characters) using user-secrets or deployment environment variables.");
+    var username = builder.Configuration["Authentication:Username"]?.Trim();
+    var password = builder.Configuration["Authentication:Password"];
+    if (string.IsNullOrWhiteSpace(username)
+        || string.IsNullOrWhiteSpace(password)
+        || password.Length < 12)
+    {
+        throw new InvalidOperationException(
+            "Configure Authentication:Username and Authentication:Password (at least 12 characters) when Authentication:Mode is Local.");
+    }
+
+    builder.Services.AddSingleton<ILocalAuthenticationService>(
+        new LocalAuthenticationService(username, password));
 }
 
-builder.Services.AddSingleton<ILocalAuthenticationService>(
-    new LocalAuthenticationService(username, password));
+if (authenticationMode == AuthenticationMode.Supabase)
+{
+    var supabaseUrl = builder.Configuration["Supabase:Url"];
+    var supabasePublishableKey = builder.Configuration["Supabase:PublishableKey"];
+    if (string.IsNullOrWhiteSpace(supabasePublishableKey))
+    {
+        throw new InvalidOperationException(
+            "Configure Supabase:Url and Supabase:PublishableKey when Authentication:Mode is Supabase.");
+    }
+
+    SupabaseAccessTokenValidator.CreateUserEndpoint(supabaseUrl);
+}
+
 builder.Services.AddHttpClient<ISupabaseAccessTokenValidator, SupabaseAccessTokenValidator>(
     client => client.Timeout = TimeSpan.FromSeconds(10));
 builder.Services.AddAntiforgery(options =>

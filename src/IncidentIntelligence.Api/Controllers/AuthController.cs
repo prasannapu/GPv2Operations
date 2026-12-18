@@ -13,10 +13,14 @@ namespace IncidentIntelligence.Api.Controllers;
 [ApiController]
 [Route("api/auth")]
 public sealed class AuthController(
-    ILocalAuthenticationService authentication,
+    IEnumerable<ILocalAuthenticationService> localAuthenticationServices,
+    AuthenticationModeOptions authenticationModeOptions,
     ISupabaseAccessTokenValidator supabaseTokenValidator,
     IAntiforgery antiforgery) : ControllerBase
 {
+    private readonly ILocalAuthenticationService? _localAuthentication =
+        localAuthenticationServices.SingleOrDefault();
+
     /// <summary>Provides an antiforgery token for subsequent state-changing requests.</summary>
     [AllowAnonymous]
     [HttpGet("csrf")]
@@ -33,6 +37,11 @@ public sealed class AuthController(
         LoginRequest request,
         CancellationToken cancellationToken)
     {
+        if (authenticationModeOptions.Mode != AuthenticationMode.Local)
+            return StatusCode(StatusCodes.Status403Forbidden);
+
+        var authentication = _localAuthentication
+            ?? throw new InvalidOperationException("Local authentication is not configured.");
         if (!authentication.ValidateCredentials(request.Username, request.Password))
             return Unauthorized(new ProblemDetails { Title = "Invalid username or password." });
 
@@ -106,7 +115,8 @@ public sealed class AuthController(
     /// <summary>Returns the currently authenticated application user.</summary>
     [HttpGet("me")]
     public ActionResult<AuthenticatedUserResponse> Me()
-        => Ok(new AuthenticatedUserResponse(User.Identity?.Name ?? authentication.Username));
+        => Ok(new AuthenticatedUserResponse(
+            User.Identity?.Name ?? _localAuthentication?.Username ?? string.Empty));
 
     /// <summary>Ends the current application session.</summary>
     [HttpPost("logout")]

@@ -59,18 +59,25 @@ required — while producing realistic, consistent results.
 The React login uses Supabase Auth email/password authentication. Public sign-up
 should remain disabled; provision users through Supabase invitations. After
 Supabase sign-in, the API validates the access token with Supabase Auth and
-issues its existing HttpOnly application cookie. The API also retains its
-legacy local-login endpoint and currently requires its configured local
-credentials at startup.
+issues its existing HttpOnly application cookie. Configure
+`Authentication:Mode` as `Supabase` to use this flow; this mode requires
+`Supabase:Url` and `Supabase:PublishableKey` and disables the local-login
+endpoint. The mode defaults to `Local` for development compatibility. Local
+mode requires `Authentication:Username` and `Authentication:Password` (at
+least 12 characters) and enables the local-login endpoint.
 
-Set development credentials in .NET user-secrets (kept outside this repository):
+For Supabase authentication, set these values in .NET user-secrets (kept outside
+this repository):
 
 ```powershell
-dotnet user-secrets set "Authentication:Username" "admin" --project src/IncidentIntelligence.Api
-dotnet user-secrets set "Authentication:Password" "replace-with-a-long-random-password" --project src/IncidentIntelligence.Api
+dotnet user-secrets set "Authentication:Mode" "Supabase" --project src/IncidentIntelligence.Api
 dotnet user-secrets set "Supabase:Url" "https://<project-ref>.supabase.co" --project src/IncidentIntelligence.Api
 dotnet user-secrets set "Supabase:PublishableKey" "<publishable-key>" --project src/IncidentIntelligence.Api
 ```
+
+For local account authentication instead, set `Authentication:Mode` to
+`Local` (or omit it) and configure `Authentication:Username` plus
+`Authentication:Password`.
 
 The Supabase URL must be the project base URL, without `/rest/v1`. The
 publishable key is public; do not use a service-role key, database password, or
