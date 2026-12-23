@@ -185,18 +185,22 @@ cross-site cookies, so same-origin reverse proxying is preferred.
 
 ### Playbook article source
 
-The API defaults to `Data:PlaybookSource=Json`. Local JSON and CSV source exports
-are intentionally not checked in because they may contain private incident,
-contact, or internal knowledge-base data. For local JSON use, provide an
-approved file and set `Data__PlaybookSourceFilePath` and, when needed,
-`Data__SeedFilePath` to its location.
+For non-PostgreSQL local runs, the API defaults to `Data:PlaybookSource=Json`.
+JSON and PostgreSQL playbook sources must contain approved sanitized service-ticket
+demo articles, identified by the demo metadata markers. Unsanitized source records
+are rejected at startup. Local JSON and CSV source exports are intentionally not
+checked in because they may contain private incident, contact, or internal
+knowledge-base data. For local JSON use, provide an approved file and set
+`Data__PlaybookSourceFilePath` and, when needed, `Data__SeedFilePath` to its location.
 
 To load articles from PostgreSQL, set `Database__Provider=Postgres`,
 `Data__PlaybookSource=Postgres`, and provide `ConnectionStrings__Postgres`
-through the host's secret/configuration manager. The API loads the PostgreSQL
+through the host's secret/configuration manager. PostgreSQL mode always selects
+that source and rejects JSON fallback. The API loads matching sanitized PostgreSQL
 articles asynchronously in `SourceOrder` before accepting requests. If the
 configured source is unavailable or invalid, startup fails instead of silently
-substituting data from another source.
+substituting data from another source. Original KB JSON is excluded from publish
+and API build output.
 
 This local account is suitable for a trusted internal MVP. It is one shared
 account (not separate user provisioning, roles, password reset, or audit trail).

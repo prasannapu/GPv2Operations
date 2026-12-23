@@ -15,12 +15,24 @@ public sealed class InvestigationPlaybookLibrary :
     IInvestigationPlaybookLibrary,
     IInvestigationPlaybookLibraryInitializer
 {
-    private const int ExpectedArticleCount = 85;
-
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
     };
+
+    private static readonly Regex ArticleNumberPattern = new(
+        @"^KB\d{7}$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex ArticleVersionPattern = new(
+        @"^\d+(?:\.\d+)*$",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private const string SanitizedTitlePrefix = "SANITIZED DEMO -";
+    private const string SanitizedBodyPrefix = "SANITIZED DEMONSTRATION MATERIAL.";
+    private const string DemoAuthor = "GPv2 Demo Content Team";
+    private const string DemoCategory = "Service Ticket Demo";
+    private const string SanitizedUpdatedMarker = "Sanitized demonstration material";
 
     private static readonly HashSet<string> StopWords = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -38,7 +50,10 @@ public sealed class InvestigationPlaybookLibrary :
     private IReadOnlyList<ArticleRecord> _articles = Array.Empty<ArticleRecord>();
 
     public IReadOnlyList<InvestigationPlaybookDto> All
-        => GetSnapshot().Select(entry => entry.Playbook).ToArray();
+        => GetSnapshot()
+            .Where(IsSupportedPublishedPlaybook)
+            .Select(entry => entry.Playbook)
+            .ToArray();
 
     public IReadOnlyList<KnowledgeArticle> GetArticlesByNumber(string number)
     {
@@ -92,6 +107,7 @@ public sealed class InvestigationPlaybookLibrary :
         var lower = description.ToLowerInvariant();
         var normalizedDescription = NormalizeSearchText(description);
         var exactTitleMatches = playbooks
+            .Where(IsSupportedPublishedPlaybook)
             .Where(entry => IsCompatibleWithIssue(description, entry.Playbook))
             .Where(entry => string.Equals(NormalizeSearchText(entry.Playbook.Title), normalizedDescription, StringComparison.Ordinal)
                             || Tokenize(entry.Playbook.Title).SetEquals(terms))
@@ -103,6 +119,7 @@ public sealed class InvestigationPlaybookLibrary :
         if (exactTitleMatches.Length > 0) return exactTitleMatches;
 
         return playbooks
+            .Where(IsSupportedPublishedPlaybook)
             .Select(entry => new
             {
                 entry.Playbook,
@@ -120,7 +137,7 @@ public sealed class InvestigationPlaybookLibrary :
     public InvestigationPlaybookDto? FindGuidedPlaybook(string key)
         => GetSnapshot()
             .Where(entry => string.Equals(entry.Playbook.Key, key, StringComparison.OrdinalIgnoreCase)
-                            && entry.ActionableStepCount >= 2
+                            && IsSupportedPublishedPlaybook(entry)
                             && entry.Playbook.InvestigationFlow.Count >= 2)
             .Select(entry => entry.Playbook)
             .FirstOrDefault();
@@ -142,10 +159,9 @@ public sealed class InvestigationPlaybookLibrary :
 
     public int InitializeFromPostgres(IReadOnlyList<KnowledgeArticle> articles)
     {
-        if (articles.Count != ExpectedArticleCount)
+        if (articles.Count == 0)
         {
-            throw new InvalidDataException(
-                $"Expected {ExpectedArticleCount} PostgreSQL KB articles, but found {articles.Count}.");
+            throw new InvalidDataException("The PostgreSQL KB source must contain at least one article.");
         }
 
         var records = new ArticleRecord[articles.Count];
@@ -189,22 +205,23 @@ public sealed class InvestigationPlaybookLibrary :
 
     private static void ValidateArticleRecords(IReadOnlyList<ArticleRecord> records, string source)
     {
-        if (records.Count != ExpectedArticleCount)
+        if (records.Count == 0)
         {
-            throw new InvalidDataException(
-                $"Expected {ExpectedArticleCount} {source} KB articles, but found {records.Count}.");
+            throw new InvalidDataException($"The {source} KB source must contain at least one article.");
         }
 
         var uniquePairs = new HashSet<(string Number, string Version)>();
         foreach (var record in records)
         {
             if (string.IsNullOrWhiteSpace(record.Number)
-                || record.Version is null
-                || record.ShortDescription is null
-                || record.Author is null
-                || record.Category is null
-                || record.Workflow is null
-                || record.Updated is null
+                || !ArticleNumberPattern.IsMatch(record.Number)
+                || string.IsNullOrWhiteSpace(record.Version)
+                || !ArticleVersionPattern.IsMatch(record.Version)
+                || string.IsNullOrWhiteSpace(record.ShortDescription)
+                || string.IsNullOrWhiteSpace(record.Author)
+                || string.IsNullOrWhiteSpace(record.Category)
+                || string.IsNullOrWhiteSpace(record.Workflow)
+                || string.IsNullOrWhiteSpace(record.Updated)
                 || record.ArticleBody is null)
             {
                 throw new InvalidDataException($"{source} KB articles contain a missing required field.");
@@ -214,6 +231,16 @@ public sealed class InvestigationPlaybookLibrary :
             {
                 throw new InvalidDataException(
                     $"{source} KB articles contain a duplicate (number, version) pair.");
+            }
+
+            if (!record.ShortDescription.StartsWith(SanitizedTitlePrefix, StringComparison.OrdinalIgnoreCase)
+                || !record.ArticleBody.StartsWith(SanitizedBodyPrefix, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(record.Author, DemoAuthor, StringComparison.Ordinal)
+                || !string.Equals(record.Category, DemoCategory, StringComparison.Ordinal)
+                || !record.Updated.Contains(SanitizedUpdatedMarker, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException(
+                    $"{source} KB source contains an article not marked as sanitized service-ticket demo content.");
             }
         }
     }
@@ -278,16 +305,16 @@ public sealed class InvestigationPlaybookLibrary :
         var domain = ClassifyDomain(text);
         var kind = ClassifyKind(text);
 
-        var actionableInstructions = BuildArticleInstructions(title, record.ArticleBody);
+        var actionableInstructions = ExtractActionableInstructions(record.ArticleBody);
         var playbook = new InvestigationPlaybookDto(
             string.IsNullOrWhiteSpace(record.Version) ? record.Number : $"{record.Number}-{record.Version}",
             title,
             kind,
             domain,
             MapEscalationTeam(record.Category, domain),
-            BuildInvestigationFlow(title, actionableInstructions),
-            BuildCommonOutcomes(text),
-            BuildTechnicalValidation(text));
+            actionableInstructions,
+            BuildCommonOutcomes(record.ArticleBody),
+            BuildTechnicalValidation(record.ArticleBody));
 
         var searchText = string.Join(' ', new[]
         {
@@ -303,7 +330,9 @@ public sealed class InvestigationPlaybookLibrary :
 
     private static string[] ExtractActionableInstructions(string articleBody)
     {
-        var numberedSteps = ExtractNumberedInstructions(articleBody);
+        var numberedSteps = ExtractNumberedInstructions(articleBody)
+            .Where(IsMeaningfulInstruction)
+            .ToArray();
         if (numberedSteps.Length >= 2) return numberedSteps;
 
         return Regex.Split(articleBody, @"(?<=[.!?;])\s+|\r?\n+")
@@ -318,9 +347,16 @@ public sealed class InvestigationPlaybookLibrary :
             .Where(segment => !Regex.IsMatch(segment,
                 @"^(this article|this document|the purpose|the objective|this section|the following article)\b",
                 RegexOptions.IgnoreCase))
+            .Where(IsMeaningfulInstruction)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
     }
+
+    private static bool IsMeaningfulInstruction(string instruction)
+        => instruction.Length >= 24
+           && Regex.IsMatch(instruction,
+               @"\b(check\w*|verif\w*|validat\w*|confirm\w*|review\w*|compar\w*|identif\w*|ensur\w*|inspect\w*|search\w*|open\w*|navigat\w*|select\w*|click\w*|filter\w*|run|quer\w*|retriev\w*|record\w*|captur\w*|escalat\w*|rais\w*|submit\w*|appl\w*|determin\w*|trace\w*|retest\w*|reproduc\w*|troubleshoot\w*|download\w*|view\w*|use|follow\w*|provid\w*|includ\w*|enter\w*|access\w*|creat\w*|execut\w*|test\w*|assess\w*|monitor\w*|configur\w*|restart\w*|attempt\w*|perform\w*|analyz\w*)\b",
+               RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static string[] ExtractNumberedInstructions(string articleBody)
     {
@@ -412,38 +448,6 @@ public sealed class InvestigationPlaybookLibrary :
     private static string NormalizeArticleText(string text)
         => Regex.Replace(text, @"\s+", " ").Trim();
 
-    private static string[] BuildArticleInstructions(string title, string articleBody)
-    {
-        if (ContainsAny(title, "Facility Access Tickets Not Visible on the Client Portal or Returned by the API"))
-        {
-            return
-            [
-                "Confirm the Facility Access request was successfully created through GPv2 or the Facility Access API. Record the generated CS (Case) and WO (Work Order) numbers. If the request was not created, investigate request creation failure separately.",
-                "Search Cosmos DB using the customer's CS or WO number and confirm that the ticket exists in the GPv2 backend.",
-                "Verify that the same ticket exists in GSN. If it exists in both Cosmos DB and GSN, the backend record was created successfully; continue with API retrieval validation.",
-                "Obtain the customer's API endpoint or URL, headers, request body, and relevant ticket information. Check whether the customer is using the legacy facilityaccess-v1 / Access Ticket / getTicketDetails endpoint identified in this KB as GPv1.",
-                "Verify that the retrieval API is supported for GPv2-created tickets. The legacy GPv1 endpoint may not return GPv2-created records. If the integration uses GPv1, guide the customer to migrate to the supported GPv2/GSN API; consult the L3 Dev/Product team if the correct endpoint or migration path is unclear."
-            ];
-        }
-
-        if (ContainsAny(title, "planned maintenance") && ContainsAny(title, "filter criteria"))
-        {
-            return
-            [
-                "Compare the work order type with the GPv2 API filter: Planned Maintenance or Emergency.",
-                "Confirm Customer Notification Required is Yes; records without customer notification are excluded from the standard API results.",
-                "Check the work order Updated Date. The standard API includes records updated after July 1, 2025.",
-                "Check the work order state. The standard API includes Ready, WIP, Closed, and Cancelled.",
-                "If the record fails any standard filter, raise a Non-Standard Request through Employee Center. Include the work order ID if known, approximate creation date, and a brief issue summary."
-            ];
-        }
-
-        return ExtractActionableInstructions(articleBody);
-    }
-
-    private static IReadOnlyList<string> BuildInvestigationFlow(string title, IReadOnlyList<string> actionableInstructions)
-        => [$"Confirm the reported behavior matches this documented issue: {title}. Record the affected user, account or site, time, expected result, and observed result.", ..actionableInstructions];
-
     private static int SuggestionPriority(string title)
     {
         if (ContainsAny(title, "unable to login", "login issue")) return 0;
@@ -465,27 +469,16 @@ public sealed class InvestigationPlaybookLibrary :
         return playbook.Domain;
     }
 
-    private static IReadOnlyList<string> BuildCommonOutcomes(string text)
-    {
-        var outcomes = new List<string>();
-        AddIf(outcomes, text, ["resolv", "resolution", "fixed", "restore", "recover"],
-            "Issue resolved and confirmed with the requesting user");
-        AddIf(outcomes, text, ["synchroni", "export", "re-trigger", "retrigger", "reflect"],
-            "Source and destination systems are synchronized");
-        AddIf(outcomes, text, ["permission", "role", "privilege", "authoriz"],
-            "Access and permissions match expectations");
-        AddIf(outcomes, text, ["escalat", "l3"],
-            "Escalated to the owning team with supporting evidence");
-        AddIf(outcomes, text, ["ticket", "case", "work order"],
-            "Ticket and case state is consistent across systems");
-        AddIf(outcomes, text, ["monitor", "alert", "dashboard"],
-            "Monitoring signals return to normal");
-
-        if (outcomes.Count == 0)
-            outcomes.Add("Expected state confirmed and the issue is closed");
-
-        return outcomes.Distinct(StringComparer.OrdinalIgnoreCase).Take(4).ToArray();
-    }
+    private static IReadOnlyList<string> BuildCommonOutcomes(string articleBody)
+        => Regex.Matches(
+                articleBody,
+                @"(?:expected outcome|expected result)\s*:\s*([^\r\n]+)",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
+            .Select(match => match.Groups[1].Value.Trim())
+            .Where(outcome => outcome.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(4)
+            .ToArray();
 
     private static IReadOnlyList<string> BuildTechnicalValidation(string text)
     {
@@ -507,6 +500,9 @@ public sealed class InvestigationPlaybookLibrary :
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
     }
+
+    private static bool IsSupportedPublishedPlaybook(PlaybookEntry entry)
+        => entry.IsPublished && entry.ActionableStepCount >= 2;
 
     private static string ClassifyKind(string text)
     {
@@ -569,12 +565,6 @@ public sealed class InvestigationPlaybookLibrary :
             "Service Tickets & Cases" => "Service Desk",
             _ => "L2 Support"
         };
-    }
-
-    private static void AddIf(List<string> target, string text, string[] signals, string value)
-    {
-        if (target.Contains(value, StringComparer.OrdinalIgnoreCase)) return;
-        if (ContainsAny(text.ToLowerInvariant(), signals)) target.Add(value);
     }
 
     private static bool ContainsAny(string text, params string[] terms)

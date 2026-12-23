@@ -664,7 +664,9 @@ function MessageBubble({
           {message.verifiedSearchArticle && (
             <Box sx={{ mt: 1.25, pt: 1, borderTop: `1px solid ${tokens.border}` }}>
               <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.75 }}>
-                Verified KB lookup · not used as Copilot grounding
+                {message.verifiedSearchArticle.workflowStatus.toLowerCase() === 'published'
+                  ? 'Verified KB lookup · not used as Copilot grounding'
+                  : 'KB record found · not approved for grounding'}
               </Typography>
               <KnowledgeSourceCard
                 reference={verifiedArticleReference(
@@ -672,7 +674,6 @@ function MessageBubble({
                   Boolean(message.verifiedSearchSelectedByDefault),
                 )}
                 pending={false}
-                label="Verified KB article"
                 onStartInvestigation={onStartInvestigation}
                 onCopy={onCopyKbReference}
               />
@@ -787,6 +788,15 @@ function KnowledgeSourceCard({
     )
   }
 
+  const isPublished = article.workflowStatus.trim().toLowerCase() === 'published'
+  const statusLabel = !isPublished
+    ? 'Unpublished KB record · not approved for guidance'
+    : label ?? (reference.source
+      ? article.hasGuidedInvestigation
+        ? 'Recommended playbook · retrieved KB evidence'
+        : 'Retrieved KB evidence'
+      : 'Verified KB article')
+
   return (
     <Paper variant="outlined" sx={{ p: 1, borderColor: tokens.border }}>
       <Stack
@@ -795,12 +805,8 @@ function KnowledgeSourceCard({
         sx={{ alignItems: { sm: 'center' }, justifyContent: 'space-between', flexWrap: 'wrap' }}
       >
         <Box sx={{ minWidth: 0 }}>
-          <Typography variant="caption" color="success.main" sx={{ fontWeight: 750 }}>
-            {label ?? (reference.source
-              ? article.hasGuidedInvestigation
-                ? 'Recommended playbook · retrieved KB evidence'
-                : 'Retrieved KB evidence'
-              : 'Verified KB article')}
+          <Typography variant="caption" color={isPublished ? 'success.main' : 'warning.main'} sx={{ fontWeight: 750 }}>
+            {statusLabel}
           </Typography>
           <Typography variant="body2" sx={{ fontWeight: 750, overflowWrap: 'anywhere' }}>
             <Link component={RouterLink} to={articlePath(article)} underline="hover">

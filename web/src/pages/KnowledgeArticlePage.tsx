@@ -75,7 +75,12 @@ export default function KnowledgeArticlePage() {
                   <Chip size="small" variant="outlined" color="primary" label={article.number} />
                   <Chip size="small" variant="outlined" label={`Version ${article.version}`} />
                   {article.workflowStatus && (
-                    <Chip size="small" color="success" variant="outlined" label={article.workflowStatus} />
+                    <Chip
+                      size="small"
+                      color={article.workflowStatus.toLowerCase() === 'published' ? 'success' : 'warning'}
+                      variant="outlined"
+                      label={article.workflowStatus}
+                    />
                   )}
                   {requestedVersion === undefined && (
                     <Chip
@@ -102,6 +107,11 @@ export default function KnowledgeArticlePage() {
               <Metadata label="Author" value={article.author} />
               <Metadata label="Last updated" value={article.lastUpdated} />
             </Stack>
+            {article.workflowStatus.toLowerCase() !== 'published' && (
+              <Alert severity="warning" sx={{ mt: 1.5 }}>
+                This KB is not published. It is not verified guidance and cannot start a guided investigation.
+              </Alert>
+            )}
             {!article.hasGuidedInvestigation && (
               <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
                 {article.guidedInvestigationUnavailableReason ?? 'No actionable guided playbook is available for this article.'}
@@ -111,7 +121,7 @@ export default function KnowledgeArticlePage() {
           <Divider />
           <Box sx={{ p: { xs: 2, md: 3 } }}>
             <Typography variant="h6" sx={{ fontWeight: 750, mb: 1.25 }}>
-              Original KB source · read-only
+              KB content · read-only
             </Typography>
             <Paper
               variant="outlined"

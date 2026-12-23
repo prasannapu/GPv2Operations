@@ -9,10 +9,15 @@ public sealed class KnowledgeArticleRepository(
     PlaybookLibraryOptions playbookOptions,
     IInvestigationPlaybookLibrary playbooks) : IKnowledgeArticleRepository
 {
+    private const string DemoAuthor = "GPv2 Demo Content Team";
+    private const string SanitizedTitlePrefix = "SANITIZED DEMO -";
+    private const string SanitizedBodyPrefix = "SANITIZED DEMONSTRATION MATERIAL.";
+    private const string SanitizedUpdatedMarker = "Sanitized demonstration material";
+
     public async Task<IReadOnlyList<KnowledgeArticle>> GetAllAsync(
         CancellationToken cancellationToken = default)
     {
-        return await context.KnowledgeArticles
+        return await GetSanitizedDemoArticles()
             .AsNoTracking()
             .OrderBy(article => article.SourceOrder)
             .ToListAsync(cancellationToken);
@@ -33,10 +38,18 @@ public sealed class KnowledgeArticleRepository(
             throw new InvalidOperationException(
                 "Data:PlaybookSource is Postgres, but the configured database provider is not PostgreSQL.");
 
-        return await context.KnowledgeArticles
+        return await GetSanitizedDemoArticles()
             .AsNoTracking()
             .Where(article => article.Number == number)
             .OrderBy(article => article.SourceOrder)
             .ToListAsync(cancellationToken);
     }
+
+    private IQueryable<KnowledgeArticle> GetSanitizedDemoArticles()
+        => context.KnowledgeArticles.Where(article =>
+            article.Author == DemoAuthor
+            && article.Category == "Service Ticket Demo"
+            && article.ShortDescription.StartsWith(SanitizedTitlePrefix)
+            && article.ArticleBody.StartsWith(SanitizedBodyPrefix)
+            && article.UpdatedRaw.StartsWith(SanitizedUpdatedMarker));
 }

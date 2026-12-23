@@ -42,6 +42,11 @@ public sealed class KnowledgeArticleService(
             ? article.Number
             : $"{article.Number}-{article.Version}";
         var playbook = playbooks.FindGuidedPlaybook(playbookKey);
+        var unavailableReason = playbook is not null
+            ? null
+            : !string.Equals(article.Workflow, "Published", StringComparison.OrdinalIgnoreCase)
+                ? "This KB is not published and cannot be used as verified guidance or start a guided investigation."
+                : "This article does not have at least two meaningful investigation steps.";
         var details = new KnowledgeArticleDetailsDto(
             article.Number,
             article.Version,
@@ -53,9 +58,7 @@ public sealed class KnowledgeArticleService(
             article.ArticleBody,
             playbook is not null,
             playbook?.Title,
-            playbook is null
-                ? "This article does not have enough actionable steps for a guided investigation."
-                : null);
+            unavailableReason);
 
         return new KnowledgeArticleLookup(details, playbook?.Key);
     }

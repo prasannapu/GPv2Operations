@@ -20,7 +20,7 @@
   <ItemGroup>
     <!-- Copy optional local source exports when present; keep potentially sensitive data out of source control. -->
     <Content Include="..\..\data\tasks.csv" Link="data\tasks.csv" CopyToPublishDirectory="PreserveNewest" Condition="Exists('..\..\data\tasks.csv')" />
-    <Content Include="..\..\data\knowledge\kb_articles.json" Link="data\knowledge\kb_articles.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('..\..\data\knowledge\kb_articles.json')" />
+    <Content Include="..\..\data\knowledge\kb_articles.json" Link="data\knowledge\kb_articles.json" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" Condition="Exists('..\..\data\knowledge\kb_articles.json')" />
   </ItemGroup>
 
 </Project>

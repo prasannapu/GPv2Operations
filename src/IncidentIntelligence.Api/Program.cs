@@ -145,8 +145,20 @@ var seedPath = !string.IsNullOrWhiteSpace(configuredSeedPath)
     ? Path.GetFullPath(configuredSeedPath)
     : ResolveDefaultSeedPath(builder.Environment.ContentRootPath);
 
-// The bundled support knowledge source backs playbook matching and the playbook browser.
-var playbookSource = builder.Configuration["Data:PlaybookSource"] ?? "Json";
+// PostgreSQL deployments must use the PostgreSQL KB source; never fall back to bundled JSON.
+var configuredPlaybookSource = builder.Configuration["Data:PlaybookSource"];
+var isPostgresProvider = string.Equals(databaseProvider, "Postgres", StringComparison.OrdinalIgnoreCase);
+if (isPostgresProvider
+    && !string.IsNullOrWhiteSpace(configuredPlaybookSource)
+    && !string.Equals(configuredPlaybookSource, "Postgres", StringComparison.OrdinalIgnoreCase))
+{
+    throw new InvalidOperationException(
+        "PostgreSQL mode requires Data:PlaybookSource=Postgres; JSON playbook fallback is disabled.");
+}
+
+var playbookSource = isPostgresProvider
+    ? "Postgres"
+    : configuredPlaybookSource ?? "Json";
 var configuredPlaybookPath = builder.Configuration["Data:PlaybookSourceFilePath"];
 var playbookPath = !string.IsNullOrWhiteSpace(configuredPlaybookPath)
     ? Path.GetFullPath(configuredPlaybookPath)

@@ -6,4 +6,7 @@
     <Project Path="src/IncidentIntelligence.Domain/IncidentIntelligence.Domain.csproj" />
     <Project Path="src/IncidentIntelligence.Infrastructure/IncidentIntelligence.Infrastructure.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/IncidentIntelligence.Application.Tests/IncidentIntelligence.Application.Tests.csproj" />
+  </Folder>
 </Solution>
